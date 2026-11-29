@@ -73,9 +73,12 @@ func TestResponsesSolToolsFailoverExhausted(t *testing.T) {
 		maxSwitches    int
 		wantSelections int
 	}{
-		{"json", false, false, 10, 3},
-		{"stream_not_started", true, false, 10, 3},
-		{"stream_keepalive", true, true, 10, 3},
+		// openAISelectionRecovery.next bypasses the model cooldown on the first
+		// selection failure, causing a fourth lookup. Both accounts are already
+		// excluded, so the lookup finds none and the handler returns lastFailoverErr.
+		{"json", false, false, 10, 4},
+		{"stream_not_started", true, false, 10, 4},
+		{"stream_keepalive", true, true, 10, 4},
 		{"bounded", false, false, 0, 1},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
