@@ -118,13 +118,13 @@ func (r *openAISelectionRecovery) next(c *gin.Context, failedAccountIDs map[int6
 }
 
 // openAIPoolRecoveryEligible 判断最后一次 failover 错误是否值得在耗尽可选账号后回到
-// 已失败账号重试：仅限与账号无关的请求级降载，或上游 5xx 类瞬时故障。
+// 已失败账号重试：仅限 Retry-After 未超出等待上限的请求级降载，或上游 5xx 类瞬时故障。
 func openAIPoolRecoveryEligible(failoverErr *service.UpstreamFailoverError) bool {
 	if failoverErr == nil || failoverErr.IsCredentialFailure() {
 		return false
 	}
 	if failoverErr.RequestScopedTransient {
-		return true
+		return failoverErr.UpstreamRetryAfter <= maxRequestScopedRetryDelay
 	}
 	switch failoverErr.StatusCode {
 	case http.StatusInternalServerError, http.StatusBadGateway, http.StatusServiceUnavailable,
