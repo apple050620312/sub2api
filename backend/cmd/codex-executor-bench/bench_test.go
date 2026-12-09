@@ -53,7 +53,7 @@ func TestBenchRunInterleavesTargetsAndSummarizes(t *testing.T) {
 	require.Len(t, sum, 2)
 	require.Equal(t, 1.0, sum[0].SuccessRate)
 	require.Equal(t, 1.0, sum[0].CompletionRate)
-	require.Greater(t, sum[0].TTFTAvgMs, 0.0)
+	require.Equal(t, 2, sum[0].TTFTCount, "TTFT recorded even when the local mock responds within timer resolution")
 	require.Equal(t, 0.0, sum[1].SuccessRate)
 	require.Equal(t, 0.5, sum[1].Final503Rate)
 	require.Equal(t, 1, sum[1].InStreamErrors)

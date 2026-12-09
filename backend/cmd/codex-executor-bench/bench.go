@@ -55,6 +55,7 @@ type Sample struct {
 	ErrorCode    string  `json:"error_code,omitempty"`
 	TTFBMs       float64 `json:"ttfb_ms"`
 	TTFTMs       float64 `json:"ttft_ms,omitempty"`
+	HasTTFT      bool    `json:"has_ttft"`
 	TotalMs      float64 `json:"total_ms"`
 	Completed    bool    `json:"completed"`
 	InStreamErr  string  `json:"in_stream_error,omitempty"`
@@ -72,6 +73,7 @@ type TargetSummary struct {
 	InStreamErrors int            `json:"in_stream_errors"`
 	TTFBAvgMs      float64        `json:"ttfb_avg_ms"`
 	TTFBP95Ms      float64        `json:"ttfb_p95_ms"`
+	TTFTCount      int            `json:"ttft_count"`
 	TTFTAvgMs      float64        `json:"ttft_avg_ms"`
 	TTFTP95Ms      float64        `json:"ttft_p95_ms"`
 	TotalAvgMs     float64        `json:"total_avg_ms"`
@@ -171,8 +173,9 @@ func runOnce(ctx context.Context, client *http.Client, target Target, opts Optio
 		if json.Unmarshal([]byte(data), &event) != nil {
 			continue
 		}
-		if sample.TTFTMs == 0 && meaningfulOutputEvents[event.Type] {
+		if !sample.HasTTFT && meaningfulOutputEvents[event.Type] {
 			sample.TTFTMs = msSince(start)
+			sample.HasTTFT = true
 		}
 		switch event.Type {
 		case "response.completed", "response.done":
@@ -301,7 +304,7 @@ func Summarize(samples []Sample) []TargetSummary {
 			if s.TTFBMs > 0 {
 				ttfb = append(ttfb, s.TTFBMs)
 			}
-			if s.TTFTMs > 0 {
+			if s.HasTTFT {
 				ttft = append(ttft, s.TTFTMs)
 			}
 			total = append(total, s.TotalMs)
@@ -310,6 +313,7 @@ func Summarize(samples []Sample) []TargetSummary {
 		sum.Final503Rate = rate(s503, len(list))
 		sum.CompletionRate = rate(completed, streams)
 		sum.TTFBAvgMs, sum.TTFBP95Ms = avg(ttfb), p95(ttfb)
+		sum.TTFTCount = len(ttft)
 		sum.TTFTAvgMs, sum.TTFTP95Ms = avg(ttft), p95(ttft)
 		sum.TotalAvgMs = avg(total)
 		out = append(out, sum)
