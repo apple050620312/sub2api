@@ -544,3 +544,64 @@ func TestCodexExecutorTransport_ProxyIsHonored(t *testing.T) {
 }
 
 var _ = bytes.NewReader
+
+// ---------- 跨租戶隔離（與 Native 一致） ----------
+
+func TestCodexExecutorForward_TenantIsolationOfSessionAndCacheKeys(t *testing.T) {
+	up := newCodexMockUpstream(t, func(w http.ResponseWriter, r *http.Request, _ int) {
+		writeCodexExecSSE(w, codexFrameCreated, codexFrameCompleted)
+	})
+	svc, _ := newCodexExecutorTestService(t, up.srv.URL, cliproxyexec.Options{})
+	body := `{"model":"gpt-5.5","stream":true,"prompt_cache_key":"shared-cache-key","input":"hi"}`
+	sent := func(apiKeyID int64) codexMockRequest {
+		c, _ := newCodexExecutorTestContext("/v1/responses", body)
+		c.Request.Header.Set("session_id", "client-session-1")
+		c.Request.Header.Set("Session-Id", "client-session-1")
+		c.Request.Header.Set("Cookie", "secret=1")
+		c.Request.Header.Set("X-Api-Key", "leak")
+		c.Set("api_key", &APIKey{ID: apiKeyID})
+		_, err := svc.Forward(context.Background(), c, cliproxyAccount(), []byte(body))
+		require.NoError(t, err)
+		return up.last()
+	}
+	a := sent(101)
+	b := sent(202)
+	for _, req := range []codexMockRequest{a, b} {
+		require.NotEqual(t, "client-session-1", req.headers.Get("session_id"), "raw client session id must not reach upstream")
+		require.Empty(t, req.headers.Get("Cookie"))
+		require.Empty(t, req.headers.Get("X-Api-Key"))
+		require.NotContains(t, req.body, `"prompt_cache_key":"shared-cache-key"`, "prompt_cache_key is account/tenant scoped")
+	}
+	require.NotEmpty(t, a.headers.Get("Session-Id"))
+	require.NotEqual(t, "client-session-1", a.headers.Get("Session-Id"))
+	require.NotEqual(t, a.headers.Get("Session-Id"), b.headers.Get("Session-Id"), "different API keys get different upstream sessions")
+
+	// 底線形式在交給 executor 前同樣被隔離（是否轉送由 CLIProxyAPI 協議決定）。
+	svc2 := &OpenAIGatewayService{}
+	isolate := func(apiKeyID int64) http.Header {
+		c, _ := newCodexExecutorTestContext("/v1/responses", body)
+		c.Request.Header.Set("session_id", "client-session-1")
+		c.Set("api_key", &APIKey{ID: apiKeyID})
+		h, _, err := svc2.isolateCodexExecutorRequest(c, cliproxyAccount(), []byte(body))
+		require.NoError(t, err)
+		require.Empty(t, h.Get("Authorization"))
+		return h
+	}
+	h1, h2 := isolate(101), isolate(202)
+	require.NotEqual(t, "client-session-1", h1.Get("session_id"))
+	require.NotEqual(t, h1.Get("session_id"), h2.Get("session_id"))
+}
+
+func TestCodexExecutorForward_MappedImageModelRequiresGroupPermission(t *testing.T) {
+	up := newCodexMockUpstream(t, func(w http.ResponseWriter, r *http.Request, _ int) { writeCodexExecSSE(w, codexFrameCompleted) })
+	svc, _ := newCodexExecutorTestService(t, up.srv.URL, cliproxyexec.Options{})
+	account := cliproxyAccount()
+	account.Credentials["model_mapping"] = map[string]any{"alias-img": "gpt-image-2"}
+	body := `{"model":"alias-img","stream":true,"input":"draw"}`
+	c, rec := newCodexExecutorTestContext("/v1/responses", body)
+	c.Set("api_key", &APIKey{ID: 1, Group: &Group{AllowImageGeneration: false}})
+	_, err := svc.Forward(context.Background(), c, account, []byte(body))
+	require.Error(t, err)
+	require.Equal(t, http.StatusForbidden, rec.Code)
+	require.Equal(t, int64(0), up.count.Load())
+}

@@ -10,6 +10,8 @@ import (
 	"sync/atomic"
 	"time"
 
+	"github.com/Wei-Shaw/sub2api/internal/config"
+	"github.com/Wei-Shaw/sub2api/internal/pkg/cliproxyexec"
 	"github.com/Wei-Shaw/sub2api/internal/pkg/logger"
 	"github.com/gin-gonic/gin"
 	"go.uber.org/zap"
@@ -373,7 +375,7 @@ type CodexExecutorKindStats struct {
 
 // CodexExecutorStatsSnapshot 是所有 executor 的統計快照。
 type CodexExecutorStatsSnapshot struct {
-	Since     time.Time                        `json:"since"`
+	Since     time.Time                         `json:"since"`
 	Executors map[string]CodexExecutorKindStats `json:"executors"`
 }
 
@@ -435,4 +437,38 @@ func CodexExecutorStats() CodexExecutorStatsSnapshot {
 // resetCodexExecutorMetricsForTest 重置統計（僅測試）。
 func resetCodexExecutorMetricsForTest() {
 	codexExecutorMetrics = newCodexExecutorMetricsRegistry()
+}
+
+// CodexExecutorOverview 是管理端顯示用的 executor 設定與統計摘要。
+type CodexExecutorOverview struct {
+	Default                  string                               `json:"default"`
+	CLIProxyAPIEnabled       bool                                 `json:"cliproxyapi_enabled"`
+	StreamBootstrapBuffering bool                                 `json:"stream_bootstrap_buffering"`
+	StreamBootstrapTimeoutS  int                                  `json:"stream_bootstrap_timeout_seconds"`
+	UpstreamVersion          string                               `json:"cliproxyapi_upstream_version"`
+	UpstreamCommit           string                               `json:"cliproxyapi_upstream_commit"`
+	Capabilities             map[string]CodexExecutorCapabilities `json:"capabilities"`
+	Stats                    CodexExecutorStatsSnapshot           `json:"stats"`
+}
+
+// GetCodexExecutorOverview 回傳 executor 設定與行程內統計。
+func (s *OpsService) GetCodexExecutorOverview() CodexExecutorOverview {
+	overview := CodexExecutorOverview{
+		Default:         config.CodexExecutorNative,
+		UpstreamVersion: cliproxyexec.UpstreamVersion,
+		UpstreamCommit:  cliproxyexec.UpstreamCommit,
+		Capabilities: map[string]CodexExecutorCapabilities{
+			string(CodexExecutorKindNative):      {HTTPStreaming: true, HTTPNonStreaming: true, ResponsesCompact: true, UpstreamWebSocket: true, WebSocketHTTPBridge: true},
+			string(CodexExecutorKindCLIProxyAPI): (&cliproxyAPICodexExecutor{}).Capabilities(),
+		},
+		Stats: CodexExecutorStats(),
+	}
+	if s != nil && s.cfg != nil {
+		execCfg := s.cfg.Gateway.CodexExecutor
+		overview.Default = execCfg.NormalizedDefault()
+		overview.CLIProxyAPIEnabled = execCfg.CLIProxyAPI.Enabled
+		overview.StreamBootstrapBuffering = execCfg.CLIProxyAPI.StreamBootstrapBuffering
+		overview.StreamBootstrapTimeoutS = execCfg.CLIProxyAPI.StreamBootstrapTimeoutSeconds
+	}
+	return overview
 }

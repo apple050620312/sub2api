@@ -225,7 +225,9 @@ func (e *cliproxyAPICodexExecutor) Execute(ctx context.Context, req *CodexExecut
 	return resp, err
 }
 
-func (e *cliproxyAPICodexExecutor) InvalidateAccount(accountID int64) { e.inner.InvalidateAccount(accountID) }
+func (e *cliproxyAPICodexExecutor) InvalidateAccount(accountID int64) {
+	e.inner.InvalidateAccount(accountID)
+}
 
 func (e *cliproxyAPICodexExecutor) Close() { e.inner.Close() }
 

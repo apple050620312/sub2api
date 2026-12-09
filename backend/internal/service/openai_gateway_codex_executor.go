@@ -84,6 +84,9 @@ func (s *OpenAIGatewayService) forwardOpenAIViaCodexExecutor(
 	clearOpenAIResponsesNamespaceNames(c)
 	setCodexToolNameReverse(c, nil)
 	startTime := time.Now()
+	if _, err := s.prepareCodexAccountIdentitySource(ctx, c, account); err != nil {
+		return nil, err
+	}
 
 	// 1. 共用業務：codex_cli_only 客戶端限制。
 	restrictionResult := s.detectCodexClientRestriction(c, account, body)
@@ -131,6 +134,31 @@ func (s *OpenAIGatewayService) forwardOpenAIViaCodexExecutor(
 		body = mapped
 	}
 
+	// 共用業務：映射後的模型可能是圖片模型，需重新判定分組圖片權限（與 Native 一致）。
+	if !imageIntent && (IsImageGenerationIntent(openAIResponsesEndpoint, billingModel, nil) || isOpenAIImageGenerationModel(upstreamModel)) {
+		imageIntent = true
+		SetOpenAIImageIntentHint(c, true)
+	}
+	if imageIntent && !GroupAllowsImageGeneration(apiKeyGroup(apiKey)) {
+		MarkOpsClientBusinessLimited(c, OpsClientBusinessLimitedReasonLocalFeatureGate)
+		c.JSON(http.StatusForbidden, gin.H{"error": gin.H{
+			"type": "permission_error", "message": ImageGenerationPermissionMessage(),
+		}})
+		return nil, errors.New("image generation disabled for group")
+	}
+	// 共用業務：帳號級 Codex 圖片工具策略（block 時移除客戶端 image_generation 工具）。
+	isCodexClient := openai.IsCodexOfficialClientByHeaders(c.GetHeader("User-Agent"), c.GetHeader("originator"))
+	if isCodexClient && account.CodexImageGenerationExplicitToolPolicy() == codexImageGenerationExplicitToolPolicyStrip {
+		stripped, changed, stripErr := stripOpenAIImageGenerationToolsFromRawPayload(body)
+		if stripErr != nil {
+			return nil, stripErr
+		}
+		if changed {
+			body = stripped
+			imageIntent = IsImageGenerationIntent(openAIResponsesEndpoint, billingModel, body)
+		}
+	}
+
 	// 4. 共用業務：Fast Policy（service_tier 過濾／封鎖）。
 	updatedBody, policyErr := s.applyOpenAIFastPolicyToBody(ctx, account, upstreamModel, body)
 	if policyErr != nil {
@@ -166,15 +194,15 @@ func (s *OpenAIGatewayService) forwardOpenAIViaCodexExecutor(
 		proxyURL = account.Proxy.URL()
 	}
 
-	var clientHeaders http.Header
 	requestPath := ""
-	if c != nil && c.Request != nil {
-		clientHeaders = c.Request.Header
-		if c.Request.URL != nil {
-			requestPath = c.Request.URL.Path
-		}
+	if c != nil && c.Request != nil && c.Request.URL != nil {
+		requestPath = c.Request.URL.Path
 	}
-	isCodexClient := openai.IsCodexOfficialClientByHeaders(c.GetHeader("User-Agent"), c.GetHeader("originator"))
+	// 6. 共用業務：跨租戶隔離（與 Native 相同的 API Key × 帳號命名空間）。
+	clientHeaders, body, err := s.isolateCodexExecutorRequest(c, account, body)
+	if err != nil {
+		return nil, err
+	}
 	requestID, _ := ctx.Value(ctxkey.RequestID).(string)
 	SetOpsUpstreamModel(c, upstreamModel)
 	SetActualOpenAIUpstreamEndpoint(c, openAIResponsesUpstreamEndpoint)
@@ -260,6 +288,10 @@ func (s *OpenAIGatewayService) forwardOpenAIViaCodexExecutor(
 		return s.handleErrorResponse(ctx, resp, c, account, body, resolveOpenAIErrorSchedulingModel(billingModel, upstreamModel))
 	}
 
+	if extractOpenAICodexTurnState(resp.Header) != "" {
+		s.noteOpenAICodexTurnStateProvenance(c, account)
+	}
+
 	mappedModel := ""
 	if upstreamModel != billingModel {
 		mappedModel = upstreamModel
@@ -331,4 +363,77 @@ func (s *OpenAIGatewayService) codexExecutorDrainTimeout() time.Duration {
 		return time.Duration(s.cfg.Gateway.StreamDataIntervalTimeout) * time.Second
 	}
 	return pkghttputil.DefaultUpstreamDrainTimeout
+}
+
+// codexExecutorForwardedHeaderPrefixes／codexExecutorForwardedHeaders 是交給可替換
+// executor 的下游 Header 白名單：只包含客戶端身分與 Codex 協議語意，不含任何憑證。
+var codexExecutorForwardedHeaderPrefixes = []string{"x-codex-", "x-openai-"}
+
+var codexExecutorForwardedHeaders = map[string]struct{}{
+	"user-agent":          {},
+	"originator":          {},
+	"version":             {},
+	"openai-beta":         {},
+	"session_id":          {},
+	"session-id":          {},
+	"conversation_id":     {},
+	"conversation-id":     {},
+	"thread_id":           {},
+	"thread-id":           {},
+	"x-client-request-id": {},
+}
+
+// codexExecutorSessionHeaders 以 API Key × 帳號命名空間隔離（與 Native 的
+// isolateOpenAIUpstreamSessionID 一致），避免共用上游帳號的不同使用者會話碰撞。
+// 連字號形式（session-id、thread-id 等）由 applyCodexAccountIdentityHeaders 統一 scoping。
+var codexExecutorSessionHeaders = []string{"session_id", "conversation_id"}
+
+// isolateCodexExecutorRequest 套用 Sub2API 共用的跨租戶隔離，不做任何 Native 執行層
+// 專屬的協議改寫：
+//   - Header 白名單（移除 Authorization／Cookie／API Key 等下游憑證）。
+//   - x-codex-turn-state 跨帳號回帶守衛。
+//   - session_id／conversation_id 以 API Key × 帳號命名空間雜湊。
+//   - thread／window／installation／request id 與 turn metadata 帳號 scoping。
+//   - 請求體 client_metadata 身分欄位與 prompt_cache_key 帳號 scoping。
+func (s *OpenAIGatewayService) isolateCodexExecutorRequest(c *gin.Context, account *Account, body []byte) (http.Header, []byte, error) {
+	headers := make(http.Header)
+	if c != nil && c.Request != nil {
+		for key, values := range c.Request.Header {
+			lower := strings.ToLower(key)
+			_, allowed := codexExecutorForwardedHeaders[lower]
+			if !allowed {
+				for _, prefix := range codexExecutorForwardedHeaderPrefixes {
+					if strings.HasPrefix(lower, prefix) {
+						allowed = true
+						break
+					}
+				}
+			}
+			if allowed {
+				headers[key] = append([]string(nil), values...)
+			}
+		}
+	}
+	s.guardOpenAICodexTurnStateEcho(c, account, headers)
+	apiKeyID := getAPIKeyIDFromContext(c)
+	identity := codexAccountIdentitySource(c, account)
+	for _, name := range codexExecutorSessionHeaders {
+		for key, values := range headers {
+			if !strings.EqualFold(key, name) || len(values) == 0 {
+				continue
+			}
+			raw := strings.TrimSpace(values[0])
+			if raw == "" {
+				delete(headers, key)
+				continue
+			}
+			headers[key] = []string{isolateOpenAIUpstreamSessionID(apiKeyID, identity, raw)}
+		}
+	}
+	applyCodexAccountIdentityHeaders(headers, identity, apiKeyID)
+	scoped, _, err := applyCodexAccountIdentityClientMetadataRaw(body, identity, apiKeyID, codexClientSessionID(c))
+	if err != nil {
+		return nil, nil, err
+	}
+	return headers, scoped, nil
 }

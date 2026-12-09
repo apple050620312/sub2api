@@ -468,7 +468,7 @@ type OpenAIGatewayService struct {
 	httpUpstream          HTTPUpstream
 	pluginManager         *PluginManager
 	// codexExecutors 持有可替換 Codex Executor（延遲建立，見 codex_executor.go）。
-	codexExecutors *codexExecutorRegistry
+	codexExecutors        *codexExecutorRegistry
 	deferredService       *DeferredService
 	openAITokenProvider   *OpenAITokenProvider
 	grokTokenProvider     *GrokTokenProvider
