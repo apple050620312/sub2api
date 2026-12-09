@@ -34,6 +34,10 @@ const (
 //
 // 每次呼叫視為一次「上游嘗試」，結果記入 executor 指標以區分首次與最終結果。
 func (s *OpenAIGatewayService) Forward(ctx context.Context, c *gin.Context, account *Account, body []byte) (*OpenAIForwardResult, error) {
+	if !IsCodexExecutorEligibleAccount(account) {
+		// OpenAI API Key、Grok、國產供應商等帳號不參與 executor 選擇，也不計入 executor 指標。
+		return s.forwardResponsesNative(ctx, c, account, body)
+	}
 	decision := s.ResolveCodexExecutor(account)
 	kind, reason := decision.Kind, decision.Reason
 	if kind == CodexExecutorKindCLIProxyAPI && GetOpenAIClientTransport(c) == OpenAIClientTransportWS {

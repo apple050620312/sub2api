@@ -621,3 +621,20 @@ func TestCodexExecutorForward_MissingClientIdentityUsesSub2APIIdentityNotCLIProx
 	require.NotContains(t, got.headers.Get("User-Agent"), "Mac OS", "CLIProxyAPI hardcoded identity must never be used")
 	require.Equal(t, resolveCodexOutboundIdentity("").originator, got.headers.Get("Originator"), "Sub2API canonical originator")
 }
+
+func TestCodexExecutorForward_NonCodexAccountsAreNotCounted(t *testing.T) {
+	up := newCodexMockUpstream(t, func(w http.ResponseWriter, r *http.Request, _ int) { writeCodexExecSSE(w, codexFrameCompleted) })
+	svc, native := newCodexExecutorTestService(t, up.srv.URL, cliproxyexec.Options{})
+	native.responses = []*http.Response{{StatusCode: http.StatusOK, Header: http.Header{"Content-Type": {"text/event-stream"}},
+		Body: io.NopCloser(strings.NewReader("data: " + codexFrameCompleted + "\n\n"))}}
+	apiKeyAccount := &Account{ID: 5, Name: "apikey", Platform: PlatformOpenAI, Type: AccountTypeAPIKey, Concurrency: 1,
+		Credentials: map[string]any{"api_key": "sk-x", "base_url": "http://upstream.example"},
+		Extra:       map[string]any{AccountExtraCodexExecutorKey: "cliproxyapi"}}
+	c, _ := newCodexExecutorTestContext("/v1/responses", codexStreamBody)
+	_, _ = svc.Forward(context.Background(), c, apiKeyAccount, []byte(codexStreamBody))
+	require.Equal(t, int64(0), up.count.Load())
+	stats := CodexExecutorStats().Executors
+	require.Equal(t, int64(0), stats["native"].Attempts["total"])
+	require.Equal(t, int64(0), stats["cliproxyapi"].Attempts["total"])
+	require.Empty(t, c.GetString(OpsCodexExecutorKey))
+}
