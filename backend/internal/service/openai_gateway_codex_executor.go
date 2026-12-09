@@ -431,9 +431,29 @@ func (s *OpenAIGatewayService) isolateCodexExecutorRequest(c *gin.Context, accou
 		}
 	}
 	applyCodexAccountIdentityHeaders(headers, identity, apiKeyID)
+	s.applyCodexExecutorClientIdentity(account, headers)
 	scoped, _, err := applyCodexAccountIdentityClientMetadataRaw(body, identity, apiKeyID, codexClientSessionID(c))
 	if err != nil {
 		return nil, nil, err
 	}
 	return headers, scoped, nil
+}
+
+// applyCodexExecutorClientIdentity 決定交給 executor 的客戶端身分，順序與 Native 相同：
+// 帳號自訂 User-Agent → gateway.force_codex_cli → 真實下游 User-Agent → Sub2API 既有標準身分。
+// 下游未提供時一律補上 Sub2API 自身的出站身分，確保 CLIProxyAPI 不會退回其內建的
+// 硬編碼 codex-tui／Mac OS 身分（cloaking 亦已在 Adapter 關閉）。
+func (s *OpenAIGatewayService) applyCodexExecutorClientIdentity(account *Account, headers http.Header) {
+	identity := resolveCodexOutboundIdentity("")
+	switch {
+	case account != nil && strings.TrimSpace(account.GetOpenAIUserAgent()) != "":
+		headers.Set("User-Agent", strings.TrimSpace(account.GetOpenAIUserAgent()))
+	case s != nil && s.cfg != nil && s.cfg.Gateway.ForceCodexCLI:
+		headers.Set("User-Agent", CodexCanonicalUserAgent())
+	case strings.TrimSpace(headers.Get("User-Agent")) == "":
+		headers.Set("User-Agent", identity.userAgent)
+	}
+	if strings.TrimSpace(headers.Get("Originator")) == "" {
+		headers.Set("Originator", identity.originator)
+	}
 }

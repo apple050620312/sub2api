@@ -434,11 +434,6 @@ func CodexExecutorStats() CodexExecutorStatsSnapshot {
 	return out
 }
 
-// resetCodexExecutorMetricsForTest 重置統計（僅測試）。
-func resetCodexExecutorMetricsForTest() {
-	codexExecutorMetrics = newCodexExecutorMetricsRegistry()
-}
-
 // CodexExecutorOverview 是管理端顯示用的 executor 設定與統計摘要。
 type CodexExecutorOverview struct {
 	Default                  string                               `json:"default"`

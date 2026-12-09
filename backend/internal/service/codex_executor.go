@@ -260,13 +260,6 @@ func (s *OpenAIGatewayService) getCodexExecutorRegistry() *codexExecutorRegistry
 	return registry
 }
 
-// SetCodexExecutorForTest 替換 CLIProxyAPI executor（測試用）。
-func (s *OpenAIGatewayService) setCLIProxyAPICodexExecutor(executor CodexExecutor) {
-	codexExecutorRegistryMu.Lock()
-	defer codexExecutorRegistryMu.Unlock()
-	s.codexExecutors = &codexExecutorRegistry{cliproxyapi: executor}
-}
-
 // InvalidateCodexExecutorAccount 在帳號停用、刪除、憑證或 Proxy 變更時清理 executor 專屬連線狀態。
 func (s *OpenAIGatewayService) InvalidateCodexExecutorAccount(accountID int64) {
 	if s == nil {

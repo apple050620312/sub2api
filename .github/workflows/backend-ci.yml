@@ -44,6 +44,12 @@ jobs:
       - name: Integration tests
         working-directory: backend
         run: make test-integration
+      - name: Codex executor race tests
+        working-directory: backend
+        run: go test -race -tags=unit ./internal/service ./internal/pkg/cliproxyexec ./cmd/codex-executor-bench -run 'CodexExecutor|ResolveCodexExecutor|ValidateCodexExecutor|CapacityShed|TestBench' -count=1
+      - name: CLIProxyAPI codex adapter tests
+        working-directory: backend/third_party/cliproxyapi
+        run: go test -count=1 ./sdk/sub2api/... ./sdk/httptransport/ ./internal/runtime/executor/helps/ && go test -count=1 -run Codex ./internal/runtime/executor/
       - name: Service center race tests
         working-directory: backend
         run: go test -race -tags=unit ./internal/service ./internal/repository -run 'TestDynamic5h|TestCalculateDynamic5h|TestNextDynamic5h|TestOnboarding|TestServicePoolReset|TestResetMonitor' -count=1

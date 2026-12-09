@@ -7,6 +7,8 @@ RUN apk add --no-cache git
 
 # 复制go.mod和go.sum
 COPY go.mod go.sum ./
+# go.mod 以 replace 指向版本控制內的 CLIProxyAPI subtree；go mod download 需要它的 go.mod。
+COPY third_party/cliproxyapi/go.mod third_party/cliproxyapi/go.sum ./third_party/cliproxyapi/
 
 # 下载依赖
 RUN go mod download

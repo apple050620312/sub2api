@@ -368,6 +368,25 @@ gateway:
   # ChatGPT Frameless Live 单会话硬上限（秒）。
   live:
     max_session_duration_seconds: 3600
+  # Codex Executor：OpenAI Codex OAuth 账号的上游执行层（详见 docs/CODEX_EXECUTOR.md）。
+  # 选择顺序：账号 extra.codex_executor（inherit|native|cliproxyapi）→ default → native。
+  # 升级后默认 native，不改变任何账号行为；cliproxyapi.enabled 为总开关，关闭即全部回到 native。
+  codex_executor:
+    # native | cliproxyapi
+    # 环境变量：GATEWAY_CODEX_EXECUTOR_DEFAULT
+    default: native
+    cliproxyapi:
+      # 环境变量：GATEWAY_CODEX_EXECUTOR_CLIPROXYAPI_ENABLED
+      enabled: false
+      # 对应 CLIProxyAPI codex.stream-bootstrap-buffering（官方默认 false）。
+      # 开启后，输出前的流内 server_is_overloaded 会转为 503 交由 Sub2API 换号。
+      # 环境变量：GATEWAY_CODEX_EXECUTOR_CLIPROXYAPI_STREAM_BOOTSTRAP_BUFFERING
+      stream_bootstrap_buffering: false
+      # 对应 codex.stream-bootstrap-timeout；0 = 不设时间上限（仍受 48 帧 / 1MiB 限制）。
+      # 环境变量：GATEWAY_CODEX_EXECUTOR_CLIPROXYAPI_STREAM_BOOTSTRAP_TIMEOUT_SECONDS
+      stream_bootstrap_timeout_seconds: 0
+      # 对应 codex.upstream-request-compression（zstd 请求体），默认 false。
+      upstream_request_compression: false
   # OpenAI Responses WebSocket 配置（默认开启，可按需回滚到 HTTP）
   openai_ws:
     # 新版 WS mode 路由（默认关闭）。关闭时忽略账号级 WS mode（包括 http_bridge），保持 legacy ctx_pool 行为。

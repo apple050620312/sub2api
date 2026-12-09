@@ -605,3 +605,19 @@ func TestCodexExecutorForward_MappedImageModelRequiresGroupPermission(t *testing
 	require.Equal(t, http.StatusForbidden, rec.Code)
 	require.Equal(t, int64(0), up.count.Load())
 }
+
+func TestCodexExecutorForward_MissingClientIdentityUsesSub2APIIdentityNotCLIProxyAPIDefault(t *testing.T) {
+	up := newCodexMockUpstream(t, func(w http.ResponseWriter, r *http.Request, _ int) {
+		writeCodexExecSSE(w, codexFrameCreated, codexFrameCompleted)
+	})
+	svc, _ := newCodexExecutorTestService(t, up.srv.URL, cliproxyexec.Options{})
+	c, _ := newCodexExecutorTestContext("/v1/responses", codexStreamBody)
+	c.Request.Header.Del("User-Agent")
+	c.Request.Header.Del("Originator")
+	_, err := svc.Forward(context.Background(), c, cliproxyAccount(), []byte(codexStreamBody))
+	require.NoError(t, err)
+	got := up.last()
+	require.Equal(t, CodexCanonicalUserAgent(), got.headers.Get("User-Agent"))
+	require.NotContains(t, got.headers.Get("User-Agent"), "Mac OS", "CLIProxyAPI hardcoded identity must never be used")
+	require.Equal(t, resolveCodexOutboundIdentity("").originator, got.headers.Get("Originator"), "Sub2API canonical originator")
+}

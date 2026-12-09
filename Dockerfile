@@ -72,6 +72,8 @@ WORKDIR /app/backend
 
 # Copy go mod files first (better caching)
 COPY backend/go.mod backend/go.sum ./
+# go.mod 以 replace 指向版本控制內的 CLIProxyAPI subtree；go mod download 需要它的 go.mod。
+COPY backend/third_party/cliproxyapi/go.mod backend/third_party/cliproxyapi/go.sum ./third_party/cliproxyapi/
 # Cache mount keeps the module cache across builds so a transient CDN blip on
 # retry resumes instead of re-fetching every zip from scratch.
 RUN --mount=type=cache,id=sub2api-gomod,target=/go/pkg/mod \
