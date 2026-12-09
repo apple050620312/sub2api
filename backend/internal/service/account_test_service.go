@@ -2267,8 +2267,16 @@ func (s *AccountTestService) testOpenAICompactConnection(c *gin.Context, account
 		testModelID = normalizeOpenAIModelForUpstream(credentialAccount, testModelID)
 	}
 	payloadBytes, _ := json.Marshal(createOpenAICompactProbePayload(testModelID, isOAuth))
+	compactExecutor := s.accountTestCodexExecutor(account, credentialAccount, isOAuth)
 	if !agentIdentityTaskRecoveryWasTried(ctx) {
-		s.sendEvent(c, TestEvent{Type: "test_start", Model: testModelID})
+		startEvent := TestEvent{Type: "test_start", Model: testModelID}
+		if isOAuth {
+			startEvent.Executor = string(CodexExecutorKindNative)
+			if compactExecutor != nil {
+				startEvent.Executor = string(compactExecutor.Kind())
+			}
+		}
+		s.sendEvent(c, startEvent)
 	}
 
 	req, err := http.NewRequestWithContext(ctx, "POST", apiURL, bytes.NewReader(payloadBytes))
@@ -2321,7 +2329,25 @@ func (s *AccountTestService) testOpenAICompactConnection(c *gin.Context, account
 		proxyURL = account.Proxy.URL()
 	}
 
-	resp, err := s.doOpenAIAccountTestUpstream(req, proxyURL, account, true)
+	var resp *http.Response
+	if compactExecutor != nil {
+		// 與真實轉發一致：選用 CLIProxyAPI executor 的帳號，compact 測試也經由該 executor。
+		probeHeaders := req.Header.Clone()
+		probeHeaders.Del("Authorization")
+		resp, err = compactExecutor.Execute(ctx, &CodexExecutionRequest{
+			Account:       credentialAccount,
+			AccessToken:   authToken,
+			ProxyURL:      proxyURL,
+			Model:         testModelID,
+			Payload:       payloadBytes,
+			Compact:       true,
+			ClientHeaders: probeHeaders,
+			RequestPath:   "/v1/responses/compact",
+			CodexClient:   true,
+		})
+	} else {
+		resp, err = s.doOpenAIAccountTestUpstream(req, proxyURL, account, true)
+	}
 	if err != nil {
 		if s.accountRepo != nil {
 			updates := buildOpenAICompactProbeExtraUpdates(nil, nil, err, false, time.Now())
