@@ -122,15 +122,22 @@ func (s *OpenAIGatewayService) handleOpenAIAccountUpstreamError(ctx context.Cont
 				)
 			}
 		}
-		// An explicit model-scoped rule overrides the default retry policy without
-		// turning a request-level overload into an account-wide health failure.
+		// 預設把容量降載視為請求範圍錯誤，不寫入帳號健康狀態；但管理員為該帳號
+		// 明確設定且命中的臨時不可調度規則必須生效（#9311）：
+		//   - model scope：只冷卻該模型（原有行為）。
+		//   - account scope：依規則暫停整個帳號調度（原本被靜默忽略）。
+		// HTTP 503 與 HTTP 200 流內 error / response.failed（語意狀態 503）都經過此處，
+		// Native 與 CLIProxyAPI executor 共用同一套規則判定。
 		model := firstRequestedModel(canonicalModel)
-		if s != nil && s.rateLimitService != nil && model != "" && account.IsTempUnschedulableEnabled() {
+		if s != nil && s.rateLimitService != nil && account.IsTempUnschedulableEnabled() {
 			ruleBody := openAICapacityShedRuleBody(responseBody)
 			matches := matchTempUnschedulableRules(account, statusCode, ruleBody)
-			if len(matches) > 0 && matches[0].rule.Scope == TempUnschedScopeModel {
+			if len(matches) > 0 && (model != "" || matches[0].rule.Scope != TempUnschedScopeModel) {
 				stateCtx, cancel := openAIAccountStateContext(ctx)
 				defer cancel()
+				if model == "" {
+					return s.rateLimitService.HandleTempUnschedulable(stateCtx, account, statusCode, ruleBody)
+				}
 				return s.rateLimitService.HandleTempUnschedulable(stateCtx, account, statusCode, ruleBody, model)
 			}
 		}

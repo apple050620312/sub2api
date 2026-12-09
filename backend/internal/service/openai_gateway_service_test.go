@@ -173,10 +173,11 @@ func TestOpenAIGatewayService_ForwardAsAnthropic_CapacityShedReturnsRequestScope
 	require.ErrorAs(t, err, &failoverErr)
 	require.Equal(t, http.StatusBadRequest, failoverErr.StatusCode)
 	require.True(t, failoverErr.ShouldRetryNextAccount())
-	require.True(t, failoverErr.RetryableOnSameAccount)
+	// 命中的規則已冷卻此帳號模型，不得再同帳號重放（與串流路徑語意一致）。
+	require.False(t, failoverErr.RetryableOnSameAccount)
 	require.True(t, failoverErr.RequestScopedTransient)
-	require.Zero(t, repo.modelRateLimitAccountID, "request-scoped capacity shedding must not change account health")
-	require.Empty(t, repo.modelRateLimitKey)
+	// #9311：容量降載預設不改帳號健康，但管理員明確設定且命中的規則必須生效。
+	require.Equal(t, account.ID, repo.modelRateLimitAccountID, "explicitly configured temp-unschedulable rule must apply to capacity shedding")
 	require.False(t, IsResponseCommitted(c))
 	require.Equal(t, http.StatusOK, rec.Code)
 	require.Empty(t, rec.Body.String())
