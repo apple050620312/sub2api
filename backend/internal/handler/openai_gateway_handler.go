@@ -395,6 +395,8 @@ func (h *OpenAIGatewayHandler) Responses(c *gin.Context) {
 	defer h.recoverResponsesPanic(c, &streamStarted)
 	compactStartedAt := time.Now()
 	defer h.logOpenAIRemoteCompactOutcome(c, compactStartedAt)
+	// 記錄 Codex Executor 最終客戶端結果（重試與故障轉移之後），與首次嘗試分開統計。
+	defer service.FinishCodexExecutorRequest(c)
 	setOpenAIClientTransportHTTP(c)
 
 	requestStart := time.Now()

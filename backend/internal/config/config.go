@@ -1122,6 +1122,8 @@ type GatewayConfig struct {
 	OpenAICompactModel string `mapstructure:"openai_compact_model"`
 	// OpenAIWS: OpenAI Responses WebSocket 配置（默认开启，可按需回滚到 HTTP）
 	OpenAIWS GatewayOpenAIWSConfig `mapstructure:"openai_ws"`
+	// CodexExecutor: OpenAI Codex OAuth 帳號的上游執行層選擇（native / cliproxyapi）。
+	CodexExecutor GatewayCodexExecutorConfig `mapstructure:"codex_executor"`
 	// Live: ChatGPT Frameless Live 会话配置。
 	Live GatewayLiveConfig `mapstructure:"live"`
 	// OpenAIScheduler: OpenAI 高级调度器粘性逃逸配置
@@ -1354,6 +1356,43 @@ const DefaultOpenAIWSClientFirstMessageTimeoutSeconds = 30
 
 // GatewayOpenAIWSConfig OpenAI Responses WebSocket 配置。
 // 注意：默认全局开启；如需回滚可使用 force_http 或关闭 enabled。
+// Codex Executor 種類。
+const (
+	CodexExecutorNative      = "native"
+	CodexExecutorCLIProxyAPI = "cliproxyapi"
+)
+
+// GatewayCodexExecutorConfig 控制 OpenAI Codex OAuth 帳號的上游執行層。
+//
+// 選擇優先順序：帳號 extra.codex_executor → Default → native。
+// CLIProxyAPI.Enabled=false 時為總開關：所有帳號一律使用 native。
+type GatewayCodexExecutorConfig struct {
+	// Default: 帳號未覆寫（inherit）時使用的 executor，native|cliproxyapi，預設 native。
+	Default string `mapstructure:"default"`
+	// CLIProxyAPI: CLIProxyAPI Codex Executor 設定。
+	CLIProxyAPI GatewayCodexExecutorCLIProxyAPIConfig `mapstructure:"cliproxyapi"`
+}
+
+// GatewayCodexExecutorCLIProxyAPIConfig 對應 CLIProxyAPI 原生 codex.* 設定中允許開放的部分。
+type GatewayCodexExecutorCLIProxyAPIConfig struct {
+	// Enabled: 總開關，預設 false。關閉時忽略所有帳號級 cliproxyapi 覆寫。
+	Enabled bool `mapstructure:"enabled"`
+	// StreamBootstrapBuffering: 對應 CLIProxyAPI codex.stream-bootstrap-buffering（預設 false，與官方預設一致）。
+	StreamBootstrapBuffering bool `mapstructure:"stream_bootstrap_buffering"`
+	// StreamBootstrapTimeoutSeconds: 對應 codex.stream-bootstrap-timeout，0 表示不設時間上限（僅受 48 frame / 1MiB 限制）。
+	StreamBootstrapTimeoutSeconds int `mapstructure:"stream_bootstrap_timeout_seconds"`
+	// UpstreamRequestCompression: 對應 codex.upstream-request-compression（zstd 請求體），預設 false。
+	UpstreamRequestCompression bool `mapstructure:"upstream_request_compression"`
+}
+
+// NormalizedDefault 回傳正規化後的全域預設 executor。
+func (c GatewayCodexExecutorConfig) NormalizedDefault() string {
+	if strings.EqualFold(strings.TrimSpace(c.Default), CodexExecutorCLIProxyAPI) {
+		return CodexExecutorCLIProxyAPI
+	}
+	return CodexExecutorNative
+}
+
 type GatewayOpenAIWSConfig struct {
 	// ModeRouterV2Enabled: 新版 WS mode 路由开关（默认 false；关闭时保持 legacy 行为）
 	ModeRouterV2Enabled bool `mapstructure:"mode_router_v2_enabled"`
@@ -2548,6 +2587,12 @@ func setDefaults() {
 	viper.SetDefault("gateway.live.max_session_duration_seconds", 3600)
 	// OpenAI Responses WebSocket（默认开启；可通过 force_http 紧急回滚）
 	viper.SetDefault("gateway.openai_ws.enabled", true)
+	// Codex Executor（預設 native；CLIProxyAPI executor 需顯式啟用）
+	viper.SetDefault("gateway.codex_executor.default", CodexExecutorNative)
+	viper.SetDefault("gateway.codex_executor.cliproxyapi.enabled", false)
+	viper.SetDefault("gateway.codex_executor.cliproxyapi.stream_bootstrap_buffering", false)
+	viper.SetDefault("gateway.codex_executor.cliproxyapi.stream_bootstrap_timeout_seconds", 0)
+	viper.SetDefault("gateway.codex_executor.cliproxyapi.upstream_request_compression", false)
 	viper.SetDefault("gateway.openai_ws.mode_router_v2_enabled", false)
 	viper.SetDefault("gateway.openai_ws.ingress_mode_default", "ctx_pool")
 	viper.SetDefault("gateway.openai_ws.client_first_message_timeout_seconds", DefaultOpenAIWSClientFirstMessageTimeoutSeconds)
@@ -3685,6 +3730,14 @@ func (c *Config) Validate() error {
 	}
 	if c.Gateway.OpenAIWS.RetryTotalBudgetMS < 0 {
 		return fmt.Errorf("gateway.openai_ws.retry_total_budget_ms must be non-negative")
+	}
+	switch strings.ToLower(strings.TrimSpace(c.Gateway.CodexExecutor.Default)) {
+	case "", CodexExecutorNative, CodexExecutorCLIProxyAPI:
+	default:
+		return fmt.Errorf("gateway.codex_executor.default must be one of native|cliproxyapi")
+	}
+	if c.Gateway.CodexExecutor.CLIProxyAPI.StreamBootstrapTimeoutSeconds < 0 {
+		return fmt.Errorf("gateway.codex_executor.cliproxyapi.stream_bootstrap_timeout_seconds must be non-negative")
 	}
 	if mode := strings.ToLower(strings.TrimSpace(c.Gateway.OpenAIWS.IngressModeDefault)); mode != "" {
 		switch mode {

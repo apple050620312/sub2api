@@ -494,6 +494,9 @@ func (s *adminServiceImpl) CreateAccount(ctx context.Context, input *CreateAccou
 	if err := ValidateUpstreamRequestIDHeaderExtra(accountExtra); err != nil {
 		return nil, err
 	}
+	if err := ValidateCodexExecutorExtra(input.Platform, input.Type, accountExtra); err != nil {
+		return nil, infraerrors.New(http.StatusBadRequest, "INVALID_CODEX_EXECUTOR", err.Error())
+	}
 
 	// 绑定分组
 	groupIDs := input.GroupIDs
@@ -604,6 +607,9 @@ func (s *adminServiceImpl) UpdateAccount(ctx context.Context, id int64, input *U
 		}
 		if err := ValidateUpstreamRequestIDHeaderExtra(normalizedExtra); err != nil {
 			return nil, err
+		}
+		if err := ValidateCodexExecutorExtra(account.Platform, effectiveType, normalizedExtra); err != nil {
+			return nil, infraerrors.New(http.StatusBadRequest, "INVALID_CODEX_EXECUTOR", err.Error())
 		}
 	}
 	previousProbeIdentity := upstreamBillingProbeIdentity(account)
@@ -1007,7 +1013,8 @@ func (s *adminServiceImpl) BulkUpdateAccounts(ctx context.Context, input *BulkUp
 
 	// 预取所有目标账号，供凭据守卫/代理守卫/混合渠道检查共用，避免多次 DB 查询。
 	var cachedTargets []*Account
-	if len(input.Credentials) > 0 || input.ProxyID != nil || needMixedChannelCheck || openAISettings.any() || input.ProbeEnabled != nil || input.RateMultiplier != nil {
+	_, codexExecutorUpdate := input.Extra[AccountExtraCodexExecutorKey]
+	if len(input.Credentials) > 0 || input.ProxyID != nil || needMixedChannelCheck || openAISettings.any() || input.ProbeEnabled != nil || input.RateMultiplier != nil || codexExecutorUpdate {
 		loaded, err := s.accountRepo.GetByIDs(ctx, input.AccountIDs)
 		if err != nil {
 			return nil, err
@@ -1026,6 +1033,18 @@ func (s *adminServiceImpl) BulkUpdateAccounts(ctx context.Context, input *BulkUp
 			return nil, err
 		}
 		result.LongContextInheritedCount = inheritedCount
+	}
+	if codexExecutorUpdate {
+		// 批量設定 Codex Executor：每個目標帳號都必須是 OpenAI OAuth 帳號，否則整批拒絕。
+		for _, accountID := range input.AccountIDs {
+			account, ok := targetsByID[accountID]
+			if !ok {
+				return nil, ErrAccountNotFound
+			}
+			if err := ValidateCodexExecutorExtra(account.Platform, account.Type, input.Extra); err != nil {
+				return nil, infraerrors.Newf(http.StatusBadRequest, "INVALID_CODEX_EXECUTOR", "account %d: %s", account.ID, err.Error())
+			}
+		}
 	}
 	if input.ProbeEnabled != nil {
 		for _, accountID := range input.AccountIDs {

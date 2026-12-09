@@ -54,6 +54,7 @@ func onboardingAccountFromTemplate(template *Account, credentials, extra map[str
 		"openai_passthrough", "openai_oauth_passthrough", "openai_oauth_responses_websockets_v2_mode",
 		"openai_oauth_responses_websockets_v2_enabled", "responses_websockets_v2_enabled", "openai_ws_enabled",
 		"openai_ws_force_http", "openai_ws_allow_store_recovery", "openai_responses_flatten_namespaces",
+		AccountExtraCodexExecutorKey,
 		"openai_long_context_billing_enabled", "openai_compact_mode", "codex_cli_only", "codex_cli_only_allow_app_server",
 		"codex_fingerprint_mode", "codex_image_generation_bridge", "codex_image_generation_explicit_tool_policy",
 		"auto_pause_5h_threshold", "auto_pause_7d_threshold", "auto_pause_5h_disabled", "auto_pause_7d_disabled",

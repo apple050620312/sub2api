@@ -1,0 +1,334 @@
+package service
+
+import (
+	"bytes"
+	"context"
+	"errors"
+	"fmt"
+	"io"
+	"net/http"
+	"strings"
+	"time"
+
+	"github.com/Wei-Shaw/sub2api/internal/pkg/ctxkey"
+	pkghttputil "github.com/Wei-Shaw/sub2api/internal/pkg/httputil"
+	"github.com/Wei-Shaw/sub2api/internal/pkg/logger"
+	"github.com/Wei-Shaw/sub2api/internal/pkg/openai"
+	"github.com/gin-gonic/gin"
+	"github.com/tidwall/gjson"
+	"github.com/tidwall/sjson"
+	"go.uber.org/zap"
+)
+
+// gin context keys（可觀測性）。
+const (
+	OpsCodexExecutorKey       = "codex_executor"
+	OpsCodexExecutorReasonKey = "codex_executor_reason"
+)
+
+// Forward 是 /v1/responses、/responses、/backend-api/codex/responses 及 compact 別名的
+// 單帳號轉發入口。它在任何 Native 專屬請求轉換之前決定 Codex Executor：
+//
+//   - cliproxyapi：交給 CLIProxyAPI 原始 CodexExecutor（forwardOpenAIViaCodexExecutor）。
+//   - native：沿用原有管線 forwardResponsesNative（行為不變）。
+//
+// 每次呼叫視為一次「上游嘗試」，結果記入 executor 指標以區分首次與最終結果。
+func (s *OpenAIGatewayService) Forward(ctx context.Context, c *gin.Context, account *Account, body []byte) (*OpenAIForwardResult, error) {
+	decision := s.ResolveCodexExecutor(account)
+	kind, reason := decision.Kind, decision.Reason
+	if kind == CodexExecutorKindCLIProxyAPI && GetOpenAIClientTransport(c) == OpenAIClientTransportWS {
+		// Phase 1：WebSocket 入站維持 Native 路徑（文件定義），不默默切換 executor。
+		kind, reason = CodexExecutorKindNative, "ws_client_transport_not_supported"
+	}
+	var executor CodexExecutor
+	if kind == CodexExecutorKindCLIProxyAPI {
+		executor = s.getCodexExecutorRegistry().cliproxyapi
+		if executor == nil {
+			kind, reason = CodexExecutorKindNative, "cliproxyapi_unavailable"
+		}
+	}
+	if c != nil {
+		c.Set(OpsCodexExecutorKey, string(kind))
+		c.Set(OpsCodexExecutorReasonKey, reason)
+	}
+	attempt := beginCodexExecutorAttempt(c, account, kind, isOpenAIResponsesCompactPath(c))
+	var (
+		result *OpenAIForwardResult
+		err    error
+	)
+	if kind == CodexExecutorKindCLIProxyAPI {
+		result, err = s.forwardOpenAIViaCodexExecutor(ctx, c, account, body, executor)
+	} else {
+		result, err = s.forwardResponsesNative(ctx, c, account, body)
+	}
+	attempt.finish(c, result, err)
+	return result, err
+}
+
+// forwardOpenAIViaCodexExecutor 以可替換 executor 執行。
+//
+// 分流位置早於所有 Native 專屬轉換（Codex OAuth transform、client_metadata／
+// 指紋收斂、帳號身分改寫、namespace／工具名改寫、Native Session 處理），
+// 只保留 Sub2API 共用業務處理：codex_cli_only 限制、圖片權限與計費、
+// 模型映射、Fast Policy、Token 取得。上游協議處理全部交給 executor。
+func (s *OpenAIGatewayService) forwardOpenAIViaCodexExecutor(
+	ctx context.Context,
+	c *gin.Context,
+	account *Account,
+	body []byte,
+	executor CodexExecutor,
+) (*OpenAIForwardResult, error) {
+	beginUpstreamResponseModelObservation(c)
+	ClearActualOpenAIUpstreamEndpoint(c)
+	clearOpenAIResponsesClientToolMapping(c)
+	clearOpenAIResponsesNamespaceNames(c)
+	setCodexToolNameReverse(c, nil)
+	startTime := time.Now()
+
+	// 1. 共用業務：codex_cli_only 客戶端限制。
+	restrictionResult := s.detectCodexClientRestriction(c, account, body)
+	logCodexCLIOnlyDetection(ctx, c, account, getAPIKeyIDFromContext(c), restrictionResult, body)
+	if restrictionResult.Enabled && !restrictionResult.Matched {
+		MarkOpsClientBusinessLimited(c, OpsClientBusinessLimitedReasonLocalPolicyDenied)
+		c.JSON(http.StatusForbidden, gin.H{"error": gin.H{
+			"type":    "forbidden_error",
+			"message": CodexClientRestrictionMessage(restrictionResult),
+		}})
+		return nil, errors.New("codex_cli_only restriction: only codex official clients are allowed")
+	}
+
+	compact := isOpenAIResponsesCompactPath(c)
+	requestedModel := strings.TrimSpace(gjson.GetBytes(body, "model").String())
+	reqStream := gjson.GetBytes(body, "stream").Bool() && !compact
+
+	// 2. 共用業務：圖片生成權限（分組）與計費設定。
+	canonicalImageIntentBody := body
+	imageIntent := resolveOpenAIImageIntentHint(c, requestedModel, canonicalImageIntentBody, IsImageGenerationIntent)
+	apiKey := getAPIKeyFromContext(c)
+	if imageIntent && !GroupAllowsImageGeneration(apiKeyGroup(apiKey)) {
+		MarkOpsClientBusinessLimited(c, OpsClientBusinessLimitedReasonLocalFeatureGate)
+		c.JSON(http.StatusForbidden, gin.H{"error": gin.H{
+			"type": "permission_error", "message": ImageGenerationPermissionMessage(),
+		}})
+		return nil, errors.New("image generation disabled for group")
+	}
+
+	// 3. 共用業務：帳號模型映射（含 compact 映射與 compact fallback 模型）。
+	billingModel, upstreamModel := resolveOpenAIForwardMappedModels(account, requestedModel, compact)
+	if compact {
+		if compactModel := s.resolveOpenAICompactFallbackModel(account, requestedModel); compactModel != "" {
+			upstreamModel = compactModel
+		}
+	}
+	if upstreamModel == "" {
+		upstreamModel = billingModel
+	}
+	if upstreamModel != "" && upstreamModel != requestedModel {
+		mapped, setErr := sjson.SetBytes(body, "model", upstreamModel)
+		if setErr != nil {
+			return nil, fmt.Errorf("apply codex executor model mapping: %w", setErr)
+		}
+		body = mapped
+	}
+
+	// 4. 共用業務：Fast Policy（service_tier 過濾／封鎖）。
+	updatedBody, policyErr := s.applyOpenAIFastPolicyToBody(ctx, account, upstreamModel, body)
+	if policyErr != nil {
+		var blocked *OpenAIFastBlockedError
+		if errors.As(policyErr, &blocked) {
+			writeOpenAIFastPolicyBlockedResponse(c, blocked)
+		}
+		return nil, policyErr
+	}
+	body = updatedBody
+
+	imageBillingModel, imageSizeTier, imageInputSize := "", "", ""
+	if imageIntent {
+		imageCfg, imageCfgErr := resolveOpenAIResponsesImageBillingConfigDetailedFromBody(body, billingModel)
+		if imageCfgErr != nil {
+			setOpsUpstreamError(c, http.StatusBadRequest, imageCfgErr.Error(), "")
+			c.JSON(http.StatusBadRequest, gin.H{"error": gin.H{
+				"type": "invalid_request_error", "message": imageCfgErr.Error(), "param": "size",
+			}})
+			return nil, imageCfgErr
+		}
+		imageBillingModel, imageSizeTier, imageInputSize = imageCfg.Model, imageCfg.SizeTier, imageCfg.InputSize
+	}
+	reasoningEffort := extractOpenAIReasoningEffortFromBody(body, upstreamModel, billingModel, requestedModel)
+
+	// 5. OAuth 憑證：一律取自 Sub2API Token Provider（含既有自動刷新）。
+	token, _, err := s.GetAccessToken(ctx, account)
+	if err != nil {
+		return nil, err
+	}
+	proxyURL := ""
+	if account.ProxyID != nil && account.Proxy != nil {
+		proxyURL = account.Proxy.URL()
+	}
+
+	var clientHeaders http.Header
+	requestPath := ""
+	if c != nil && c.Request != nil {
+		clientHeaders = c.Request.Header
+		if c.Request.URL != nil {
+			requestPath = c.Request.URL.Path
+		}
+	}
+	isCodexClient := openai.IsCodexOfficialClientByHeaders(c.GetHeader("User-Agent"), c.GetHeader("originator"))
+	requestID, _ := ctx.Value(ctxkey.RequestID).(string)
+	SetOpsUpstreamModel(c, upstreamModel)
+	SetActualOpenAIUpstreamEndpoint(c, openAIResponsesUpstreamEndpoint)
+
+	logger.FromContext(ctx).Info("openai.codex_executor_dispatch",
+		zap.String("executor", string(executor.Kind())),
+		zap.Int64("account_id", account.ID),
+		zap.String("model", upstreamModel),
+		zap.Bool("stream", reqStream),
+		zap.Bool("compact", compact),
+	)
+
+	// 與 Native HTTPUpstream 相同的取消語意：與客戶端取消解耦以完成計費，
+	// 但客戶端取消後啟動排空時限，逾時即關閉上游連線（不會無限等待慢上游）。
+	detachedCtx, releaseDetached := detachUpstreamContext(ctx)
+	defer releaseDetached()
+	upstreamCtx, cancelAttempt := pkghttputil.NewUpstreamAttemptContext(detachedCtx, s.codexExecutorDrainTimeout())
+	defer cancelAttempt()
+	upstreamStart := time.Now()
+	resp, err := executor.Execute(upstreamCtx, &CodexExecutionRequest{
+		Account:        account,
+		AccessToken:    token,
+		ProxyURL:       proxyURL,
+		Model:          upstreamModel,
+		RequestedModel: requestedModel,
+		Payload:        body,
+		Stream:         reqStream,
+		Compact:        compact,
+		ClientHeaders:  clientHeaders,
+		RequestID:      requestID,
+		RequestPath:    requestPath,
+		CodexClient:    isCodexClient,
+	})
+	SetOpsLatencyMs(c, OpsUpstreamLatencyMsKey, time.Since(upstreamStart).Milliseconds())
+	if err != nil {
+		if ctx.Err() != nil {
+			return nil, ctx.Err()
+		}
+		// Transport-level failure（Proxy／DNS／TCP／TLS）：與 Native 相同，轉成 failover。
+		return nil, s.handleOpenAIUpstreamTransportError(ctx, c, account, err, true)
+	}
+	defer func() { _ = resp.Body.Close() }()
+
+	if resp.StatusCode >= 400 {
+		respBody, _ := io.ReadAll(io.LimitReader(resp.Body, 1<<20))
+		_ = resp.Body.Close()
+		resp.Body = io.NopCloser(bytes.NewReader(respBody))
+		// 錯誤分類、冷卻、暫停調度與 failover 決策沿用 Sub2API Native 一般 OAuth 路徑
+		// （非 passthrough 的「原樣代理」語意），兩個 executor 共用同一套帳號健康判定。
+		upstreamMsg := sanitizeUpstreamErrorMessage(strings.TrimSpace(extractUpstreamErrorMessage(respBody)))
+		if s.shouldFailoverOpenAIUpstreamResponse(account, resp.StatusCode, upstreamMsg, respBody) {
+			upstreamDetail := ""
+			if s.cfg != nil && s.cfg.Gateway.LogUpstreamErrorBody {
+				maxBytes := s.cfg.Gateway.LogUpstreamErrorBodyMaxBytes
+				if maxBytes <= 0 {
+					maxBytes = 2048
+				}
+				upstreamDetail = truncateString(string(respBody), maxBytes)
+			}
+			appendOpsUpstreamError(c, OpsUpstreamErrorEvent{
+				ProxyID:            opsUpstreamProxyID(account),
+				ProxyName:          opsUpstreamProxyName(account),
+				Platform:           account.Platform,
+				AccountID:          account.ID,
+				AccountName:        account.Name,
+				UpstreamStatusCode: resp.StatusCode,
+				UpstreamRequestID:  resp.Header.Get("x-request-id"),
+				Kind:               "failover",
+				Message:            upstreamMsg,
+				Detail:             upstreamDetail,
+			})
+			shouldDisable := s.handleFailoverSideEffects(ctx, resp, account, respBody, upstreamModel)
+			return nil, s.newOpenAIAccountFailoverError(
+				account,
+				resp.StatusCode,
+				resp.Header,
+				respBody,
+				upstreamMsg,
+				shouldDisable,
+				!shouldDisable && account.IsPoolMode() && (account.IsPoolModeRetryableStatus(resp.StatusCode) || isOpenAITransientProcessingError(resp.StatusCode, upstreamMsg, respBody)),
+			)
+		}
+		return s.handleErrorResponse(ctx, resp, c, account, body, resolveOpenAIErrorSchedulingModel(billingModel, upstreamModel))
+	}
+
+	mappedModel := ""
+	if upstreamModel != billingModel {
+		mappedModel = upstreamModel
+	}
+	var (
+		usage            *OpenAIUsage
+		firstTokenMs     *int
+		responseID       string
+		imageCount       int
+		imageOutputSizes []string
+	)
+	if reqStream {
+		result, handleErr := s.handleStreamingResponsePassthrough(ctx, resp, c, account, startTime, billingModel, mappedModel)
+		if handleErr != nil {
+			return nil, handleErr
+		}
+		usage, firstTokenMs, responseID = result.usage, result.firstTokenMs, strings.TrimSpace(result.responseID)
+		imageCount, imageOutputSizes = result.imageCount, result.imageOutputSizes
+	} else {
+		result, handleErr := s.handleNonStreamingResponsePassthrough(ctx, resp, c, account, billingModel, mappedModel)
+		if handleErr != nil {
+			return nil, handleErr
+		}
+		usage, responseID = result.usage, strings.TrimSpace(result.responseID)
+		imageCount, imageOutputSizes = result.imageCount, result.imageOutputSizes
+	}
+
+	s.bindHTTPResponseAccount(ctx, c, account, responseID)
+	if !account.IsShadow() {
+		if snapshot := ParseCodexRateLimitHeaders(resp.Header); snapshot != nil {
+			s.updateCodexUsageSnapshot(ctx, account.ID, snapshot)
+		}
+	} else if account.ParentAccountID != nil {
+		notifyOpenAIAutoReset(*account.ParentAccountID)
+	}
+	if usage == nil {
+		usage = &OpenAIUsage{}
+	}
+	serviceTier := extractOpenAIServiceTierFromBody(body)
+	forwardResult := &OpenAIForwardResult{
+		RequestID:                     resp.Header.Get("x-request-id"),
+		UpstreamHeaders:               resp.Header,
+		ResponseID:                    responseID,
+		Usage:                         *usage,
+		Model:                         billingModel,
+		UpstreamModel:                 mappedModel,
+		UpstreamResponseModel:         observedUpstreamResponseModel(c),
+		UpstreamResponseModelConflict: observedUpstreamResponseModelConflict(c),
+		UpstreamResponseServiceTier:   observedUpstreamResponseServiceTier(c),
+		ServiceTier:                   resolvedOpenAIUpstreamServiceTier(c, serviceTier),
+		ReasoningEffort:               reasoningEffort,
+		Stream:                        reqStream,
+		Duration:                      time.Since(startTime),
+		FirstTokenMs:                  firstTokenMs,
+	}
+	if imageCount > 0 {
+		forwardResult.ImageCount = imageCount
+		forwardResult.ImageSize = imageSizeTier
+		forwardResult.ImageInputSize = imageInputSize
+		forwardResult.ImageOutputSizes = imageOutputSizes
+		forwardResult.BillingModel = imageBillingModel
+	}
+	return forwardResult, nil
+}
+
+// codexExecutorDrainTimeout 與 repository HTTPUpstream 的排空時限一致。
+func (s *OpenAIGatewayService) codexExecutorDrainTimeout() time.Duration {
+	if s != nil && s.cfg != nil && s.cfg.Gateway.StreamDataIntervalTimeout > 0 {
+		return time.Duration(s.cfg.Gateway.StreamDataIntervalTimeout) * time.Second
+	}
+	return pkghttputil.DefaultUpstreamDrainTimeout
+}

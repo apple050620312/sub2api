@@ -19,7 +19,9 @@ import (
 )
 
 // Forward forwards request to OpenAI API
-func (s *OpenAIGatewayService) Forward(ctx context.Context, c *gin.Context, account *Account, body []byte) (*OpenAIForwardResult, error) {
+// forwardResponsesNative 是 Native Codex Executor（Sub2API 原有管線，行為不變）。
+// 入口 Forward 位於 openai_gateway_codex_executor.go，負責 executor 分流與指標。
+func (s *OpenAIGatewayService) forwardResponsesNative(ctx context.Context, c *gin.Context, account *Account, body []byte) (*OpenAIForwardResult, error) {
 	beginUpstreamResponseModelObservation(c)
 	ClearActualOpenAIUpstreamEndpoint(c)
 	if shouldForwardOpenAIResponsesViaRawChatCompletions(account) {

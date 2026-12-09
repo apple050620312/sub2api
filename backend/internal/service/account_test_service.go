@@ -63,6 +63,8 @@ type TestEvent struct {
 	Data     any    `json:"data,omitempty"`
 	Success  bool   `json:"success,omitempty"`
 	Error    string `json:"error,omitempty"`
+	// Executor 為 OpenAI Codex OAuth 帳號測試實際使用的 Codex Executor（native / cliproxyapi）。
+	Executor string `json:"executor,omitempty"`
 }
 
 // AccountTestOptions carries optional media for admin connectivity tests.
@@ -893,10 +895,18 @@ func (s *AccountTestService) testOpenAIAccountConnection(c *gin.Context, account
 	payload := createOpenAITestPayload(upstreamTestModelID, isOAuth)
 	payloadBytes, _ := json.Marshal(payload)
 
+	codexExecutor := s.accountTestCodexExecutor(account, credentialAccount, isOAuth)
 	// Send test_start event once. A task-invalid Agent Identity response may
 	// restart this probe after registering a replacement task.
 	if !agentIdentityTaskRecoveryWasTried(ctx) {
-		s.sendEvent(c, TestEvent{Type: "test_start", Model: testModelID})
+		startEvent := TestEvent{Type: "test_start", Model: testModelID}
+		if isOAuth {
+			startEvent.Executor = string(CodexExecutorKindNative)
+			if codexExecutor != nil {
+				startEvent.Executor = string(codexExecutor.Kind())
+			}
+		}
+		s.sendEvent(c, startEvent)
 	}
 
 	req, err := http.NewRequestWithContext(ctx, "POST", apiURL, bytes.NewReader(payloadBytes))
@@ -951,7 +961,26 @@ func (s *AccountTestService) testOpenAIAccountConnection(c *gin.Context, account
 		proxyURL = account.Proxy.URL()
 	}
 
-	resp, err := s.doOpenAIAccountTestUpstream(req, proxyURL, account, true)
+	var resp *http.Response
+	if codexExecutor != nil {
+		// 與真實轉發一致：帳號選用 CLIProxyAPI executor 時，測試同樣經由該 executor 執行。
+		probeHeaders := req.Header.Clone()
+		probeHeaders.Del("Authorization")
+		resp, err = codexExecutor.Execute(ctx, &CodexExecutionRequest{
+			Account:        credentialAccount,
+			AccessToken:    authToken,
+			ProxyURL:       proxyURL,
+			Model:          upstreamTestModelID,
+			RequestedModel: testModelID,
+			Payload:        payloadBytes,
+			Stream:         true,
+			ClientHeaders:  probeHeaders,
+			RequestPath:    "/v1/responses",
+			CodexClient:    true,
+		})
+	} else {
+		resp, err = s.doOpenAIAccountTestUpstream(req, proxyURL, account, true)
+	}
 	if err != nil {
 		return s.sendErrorAndEnd(c, fmt.Sprintf("Request failed: %s", err.Error()))
 	}
@@ -3362,4 +3391,16 @@ func parseTestSSEOutput(body string) (responseText, errMsg string) {
 	}
 	responseText = strings.Join(texts, "")
 	return
+}
+
+// accountTestCodexExecutor 回傳帳號測試應使用的可替換 Codex Executor；nil 表示 Native。
+// Agent Identity 帳號以逐請求簽章認證，不經可替換 executor。
+func (s *AccountTestService) accountTestCodexExecutor(account, credentialAccount *Account, isOAuth bool) CodexExecutor {
+	if s == nil || s.openaiGatewayService == nil || !isOAuth || credentialAccount == nil || credentialAccount.IsOpenAIAgentIdentity() {
+		return nil
+	}
+	if s.openaiGatewayService.ResolveCodexExecutor(account).Kind != CodexExecutorKindCLIProxyAPI {
+		return nil
+	}
+	return s.openaiGatewayService.getCodexExecutorRegistry().cliproxyapi
 }
