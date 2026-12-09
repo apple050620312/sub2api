@@ -506,6 +506,11 @@ func NewUtlsHTTPClient(ctx context.Context, cfg *config.Config, auth *cliproxyau
 			clientOut.Transport = &tlsHandshakeTimeoutRoundTripper{base: clientOut.Transport, timeout: handshakeTimeout}
 		}
 	}()
+	// Sub2API patch 0001: a host-owned exclusive RoundTripper wins over every
+	// built-in transport, fingerprint, and proxy choice.
+	if exclusiveRT, ok := httptransport.ExclusiveRoundTripper(ctx); ok {
+		return &http.Client{Transport: exclusiveRT, Timeout: timeout}
+	}
 	proxyURL := effectiveProxyURL(ctx, cfg, auth)
 
 	var ctxRoundTripper http.RoundTripper

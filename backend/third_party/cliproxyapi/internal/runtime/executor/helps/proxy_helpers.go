@@ -40,6 +40,13 @@ func NewProxyAwareHTTPClient(ctx context.Context, cfg *config.Config, auth *clip
 		httpClient.Timeout = timeout
 	}
 
+	// Sub2API patch 0001: a host-owned exclusive RoundTripper wins over every
+	// proxy choice and never falls back to another transport.
+	if exclusiveRT, ok := httptransport.ExclusiveRoundTripper(ctx); ok {
+		httpClient.Transport = exclusiveRT
+		return httpClient
+	}
+
 	// Priority: request override, then auth.ProxyURL, then cfg.ProxyURL.
 	proxyURL := effectiveProxyURL(ctx, cfg, auth)
 
