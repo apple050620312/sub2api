@@ -490,12 +490,16 @@ const handleEvent = (event: {
   error?: string
   image_url?: string
   mime_type?: string
+  executor?: string
 }) => {
   switch (event.type) {
     case 'test_start':
       addLine(t('admin.accounts.connectedToApi'), 'text-green-400')
       if (event.model) {
         addLine(t('admin.accounts.usingModel', { model: event.model }), 'text-cyan-400')
+      }
+      if (event.executor) {
+        addLine(t('admin.accounts.usingCodexExecutor', { executor: event.executor }), 'text-cyan-400')
       }
       addLine(
         supportsImageTest.value

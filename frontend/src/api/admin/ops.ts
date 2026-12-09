@@ -1316,7 +1316,46 @@ async function updateMetricThresholds(thresholds: OpsMetricThresholds): Promise<
   await apiClient.put('/admin/ops/settings/metric-thresholds', thresholds)
 }
 
+export interface CodexExecutorKindStats {
+  attempts: Record<string, number>
+  first_attempts: Record<string, number>
+  final: Record<string, number>
+  requests_retried: number
+  account_failovers: number
+  streams_started: number
+  streams_completed: number
+  compact_attempts: number
+  compact_succeeded: number
+  ttft_count: number
+  ttft_avg_ms: number
+  ttft_p95_ms: number
+  duration_avg_ms: number
+  first_attempt_503_rate: number
+  final_503_rate: number
+  first_attempt_success_rate: number
+  final_success_rate: number
+  stream_completion_rate: number
+  compact_success_rate: number
+}
+
+export interface CodexExecutorOverview {
+  default: string
+  cliproxyapi_enabled: boolean
+  stream_bootstrap_buffering: boolean
+  stream_bootstrap_timeout_seconds: number
+  cliproxyapi_upstream_version: string
+  cliproxyapi_upstream_commit: string
+  capabilities: Record<string, Record<string, boolean>>
+  stats: { since: string; executors: Record<string, CodexExecutorKindStats> }
+}
+
+export async function getCodexExecutorOverview(): Promise<CodexExecutorOverview> {
+  const { data } = await apiClient.get<CodexExecutorOverview>('/admin/ops/codex-executor')
+  return data
+}
+
 export const opsAPI = {
+  getCodexExecutorOverview,
   getDashboardSnapshotV2,
   getDashboardOverview,
   getThroughputTrend,

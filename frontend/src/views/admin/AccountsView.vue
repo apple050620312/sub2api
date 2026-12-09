@@ -281,6 +281,25 @@
                 <span :class="['h-1.5 w-1.5 rounded-full', getOpenAICompactMeta(row)?.dotClass]" />
                 <span>{{ getOpenAICompactMeta(row)?.label }}</span>
               </div>
+              <div
+                v-if="getCodexExecutorLabel(row)"
+                data-testid="account-codex-executor"
+                :class="[
+                  'inline-flex items-center gap-1.5 pl-0.5 text-[11px] font-medium leading-4',
+                  getCodexExecutorLabel(row) === 'cliproxyapi'
+                    ? 'text-violet-600 dark:text-violet-400'
+                    : 'text-gray-400 dark:text-dark-400'
+                ]"
+                :title="t('admin.accounts.openai.codexExecutorBadgeTitle')"
+              >
+                <span
+                  :class="[
+                    'h-1.5 w-1.5 rounded-full',
+                    getCodexExecutorLabel(row) === 'cliproxyapi' ? 'bg-violet-500' : 'bg-gray-300 dark:bg-dark-500'
+                  ]"
+                />
+                <span>{{ getCodexExecutorLabel(row) === 'cliproxyapi' ? t('admin.accounts.openai.codexExecutorCLIProxyAPI') : t('admin.accounts.openai.codexExecutorNative') }}</span>
+              </div>
             </div>
           </template>
           <template #cell-capacity="{ row }">
@@ -496,6 +515,7 @@ import { useI18n } from 'vue-i18n'
 import { useAppStore } from '@/stores/app'
 import { useAuthStore } from '@/stores/auth'
 import { adminAPI } from '@/api/admin'
+import { effectiveCodexExecutor, type CodexExecutorGlobalSettings } from '@/utils/codexExecutor'
 import { CONCRETE_PLATFORM_OPTIONS } from '@/constants/platforms'
 import { useTableLoader } from '@/composables/useTableLoader'
 import { useSwipeSelect, type SwipeSelectVirtualContext } from '@/composables/useSwipeSelect'
@@ -2560,6 +2580,21 @@ const handleClickOutside = (event: MouseEvent) => {
   }
 }
 
+// Codex Executor 全域設定（用於計算帳號實際使用的 executor）；讀取失敗時不顯示標記。
+const codexExecutorGlobal = ref<CodexExecutorGlobalSettings | null>(null)
+const loadCodexExecutorGlobal = async () => {
+  try {
+    const overview = await adminAPI.ops.getCodexExecutorOverview()
+    codexExecutorGlobal.value = { default: overview.default, cliproxyapi_enabled: overview.cliproxyapi_enabled }
+  } catch {
+    codexExecutorGlobal.value = null
+  }
+}
+const getCodexExecutorLabel = (row: Account): 'native' | 'cliproxyapi' | null => {
+  if (!codexExecutorGlobal.value) return null
+  return effectiveCodexExecutor(row.platform, row.type, row.extra as Record<string, unknown> | undefined, codexExecutorGlobal.value)
+}
+
 onMounted(async () => {
   if (typeof window !== 'undefined') {
     desktopViewportMediaQuery = window.matchMedia(desktopViewportQuery)
@@ -2576,6 +2611,7 @@ onMounted(async () => {
 
   load()
   loadUpstreamBillingProbeGlobalState()
+  void loadCodexExecutorGlobal()
   const [proxiesResult, groupsResult] = await Promise.allSettled([
     adminAPI.proxies.getAll(),
     adminAPI.groups.getAll()

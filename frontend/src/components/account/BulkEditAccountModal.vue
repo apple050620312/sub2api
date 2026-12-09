@@ -1045,6 +1045,25 @@
         </div>
       </div>
 
+      <!-- Codex Executor（native / cliproxyapi），仅 OpenAI OAuth -->
+      <div v-if="allOpenAIOAuth" class="border-t border-gray-200 pt-4 dark:border-dark-600">
+        <div class="mb-3 flex items-center justify-between">
+          <label class="input-label mb-0">{{ t('admin.accounts.openai.codexExecutor') }}</label>
+          <input
+            id="bulk-edit-openai-codex-executor-enabled"
+            v-model="enableCodexExecutorMode"
+            type="checkbox"
+            class="rounded border-gray-300 text-primary-600 focus:ring-primary-500"
+          />
+        </div>
+        <div :class="!enableCodexExecutorMode && 'pointer-events-none opacity-50'">
+          <p class="mb-2 text-xs text-gray-500 dark:text-gray-400">
+            {{ t('admin.accounts.openai.codexExecutorDesc') }}
+          </p>
+          <Select v-model="codexExecutorMode" data-testid="bulk-codex-executor-select" :options="codexExecutorModeOptions" />
+        </div>
+      </div>
+
       <!-- Upstream billing auto probe (any API-key platform) -->
       <div v-if="allBillingProbeCapable" class="border-t border-gray-200 pt-4 dark:border-dark-600">
         <div class="mb-3 flex items-center justify-between">
@@ -1542,6 +1561,11 @@ import type {
 import BaseDialog from '@/components/common/BaseDialog.vue'
 import ConfirmDialog from '@/components/common/ConfirmDialog.vue'
 import Select from '@/components/common/Select.vue'
+import {
+  buildCodexExecutorModeOptions,
+  CODEX_EXECUTOR_EXTRA_KEY,
+  type CodexExecutorMode
+} from '@/utils/codexExecutor'
 import ProxySelector from '@/components/common/ProxySelector.vue'
 import GroupSelector from '@/components/common/GroupSelector.vue'
 import ModelWhitelistSelector from '@/components/account/ModelWhitelistSelector.vue'
@@ -1770,6 +1794,9 @@ const upstreamBillingAutoProbeMode = ref<'enabled' | 'disabled'>('enabled')
 const codexCLIOnlyEnabled = ref(false)
 const codexCLIOnlyAppServerEnabled = ref(false)
 type CodexFingerprintMode = 'off' | 'device' | 'session' | 'full'
+const enableCodexExecutorMode = ref(false)
+const codexExecutorMode = ref<CodexExecutorMode>('inherit')
+const codexExecutorModeOptions = computed(() => buildCodexExecutorModeOptions(t))
 const enableCodexFingerprintMode = ref(false)
 const codexFingerprintMode = ref<CodexFingerprintMode>('off')
 const codexFingerprintModeOptions = computed(() => [
@@ -2180,6 +2207,11 @@ const buildUpdatePayload = (): Record<string, unknown> | null => {
     extra.codex_fingerprint_mode = codexFingerprintMode.value
   }
 
+  if (enableCodexExecutorMode.value) {
+    // 批量介面只合併增量鍵，inherit 必須顯式寫入才能清除既有覆寫。
+    ensureExtra()[CODEX_EXECUTOR_EXTRA_KEY] = codexExecutorMode.value
+  }
+
   if (enableOpenAICompactMode.value) {
     const extra = ensureExtra()
     extra.openai_compact_mode = openAICompactMode.value
@@ -2295,6 +2327,7 @@ const handleSubmit = async () => {
     enableCodexCLIOnly.value ||
     enableCodexCLIOnlyAppServer.value ||
     enableCodexFingerprintMode.value ||
+    enableCodexExecutorMode.value ||
     enableOpenAICompactMode.value ||
     enableOpenAICompactModelMapping.value ||
     enableRpmLimit.value ||
@@ -2448,6 +2481,8 @@ watch(
       enableCodexCLIOnlyAppServer.value = false
       enableCodexFingerprintMode.value = false
       codexFingerprintMode.value = 'off'
+      enableCodexExecutorMode.value = false
+      codexExecutorMode.value = 'inherit'
       enableOpenAICompactMode.value = false
       enableOpenAICompactModelMapping.value = false
       enableRpmLimit.value = false
