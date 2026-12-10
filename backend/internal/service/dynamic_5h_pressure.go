@@ -2,10 +2,10 @@ package service
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
 	"log/slog"
 	"math"
-	"regexp"
 	"sort"
 	"strings"
 	"sync"
@@ -84,9 +84,14 @@ type Dynamic5hPublicPool struct {
 	// FiveHourRecovery／SevenDayRecovery 依各帳號重置時間預測的可用量恢復進程。
 	FiveHourRecovery []Dynamic5hRecoveryStep `json:"five_hour_recovery,omitempty"`
 	SevenDayRecovery []Dynamic5hRecoveryStep `json:"seven_day_recovery,omitempty"`
-	Stale            bool                    `json:"stale"`
-	EvaluatedAt      time.Time               `json:"evaluated_at"`
-	NextResetAt      *time.Time              `json:"next_reset_at,omitempty"`
+	// ResetCreditCount 是可用帳號剩餘的重置卡總數（已過期的不計；影子帳號與母帳號
+	// 共用卡片不重複計算）。ResetCreditAccountCount 是有重置卡資料的帳號數。
+	ResetCreditCount        int        `json:"reset_credit_count"`
+	ResetCreditAccountCount int        `json:"reset_credit_account_count"`
+	ResetCreditNextExpireAt *time.Time `json:"reset_credit_next_expire_at,omitempty"`
+	Stale                   bool       `json:"stale"`
+	EvaluatedAt             time.Time  `json:"evaluated_at"`
+	NextResetAt             *time.Time `json:"next_reset_at,omitempty"`
 }
 
 // Dynamic5hRecoveryStep 是號池可用量在某個時間點因帳號窗口重置而回升後的狀態。
@@ -110,8 +115,6 @@ type Dynamic5hPublicAccount struct {
 	SevenDayUsed  *float64   `json:"seven_day_used_percent,omitempty"`
 	SevenDayReset *time.Time `json:"seven_day_reset_at,omitempty"`
 }
-
-var dynamic5hPublicEmailPattern = regexp.MustCompile(`[^\s<>@]+@[^\s<>@]+`)
 
 type Dynamic5hAdminUserStatus struct {
 	UserID int64  `json:"user_id"`
@@ -609,12 +612,11 @@ func (s *Dynamic5hPressureService) PublicUserStatus(ctx context.Context, userID 
 		result.Pool.SevenDayUsedPercent, result.Pool.SevenDaySampleCount = summary.sevenDay.used, summary.sevenDay.count
 		result.Pool.FiveHourRecovery, result.Pool.SevenDayRecovery = summary.fiveHour.recovery, summary.sevenDay.recovery
 		result.Pool.UsableAccountCount = summary.usable
-		for index := range accounts {
-			account := &accounts[index]
-			diagnostic := dynamic5hAccountDiagnostic(account, s.now().UTC())
-			name := dynamic5hPublicEmailPattern.ReplaceAllString(account.Name, "[邮箱已隐藏]")
-			result.Pool.Accounts = append(result.Pool.Accounts, Dynamic5hPublicAccount{Name: name, Platform: diagnostic.Platform, Included: diagnostic.Included, Reason: diagnostic.Reason, FiveHourUsed: diagnostic.FiveHourUsed, FiveHourReset: diagnostic.FiveHourReset, SevenDayUsed: diagnostic.SevenDayUsed, SevenDayReset: diagnostic.SevenDayReset})
-		}
+		result.Pool.ResetCreditCount = summary.resetCredits.count
+		result.Pool.ResetCreditAccountCount = summary.resetCredits.accounts
+		result.Pool.ResetCreditNextExpireAt = summary.resetCredits.nextExpireAt
+		// 一般使用者的號池總覽只顯示整體用量與恢復預測，不回傳個別帳號
+		// （名稱、狀態、窗口數據）；Accounts 保持空陣列以相容舊前端。
 	}
 	return result, nil
 }
@@ -629,9 +631,60 @@ type dynamic5hPublicWindowSummary struct {
 }
 
 type dynamic5hPublicPoolSummary struct {
-	usable   int
-	fiveHour dynamic5hPublicWindowSummary
-	sevenDay dynamic5hPublicWindowSummary
+	usable       int
+	fiveHour     dynamic5hPublicWindowSummary
+	sevenDay     dynamic5hPublicWindowSummary
+	resetCredits dynamic5hPublicResetCredits
+}
+
+type dynamic5hPublicResetCredits struct {
+	count        int
+	accounts     int
+	nextExpireAt *time.Time
+}
+
+// dynamic5hPublicAccountResetCredits 讀取帳號快取的重置卡快照（codex_reset_credit_snapshot）。
+// 有逐張到期時間時只計未過期的卡；否則使用上游回報的 available_count。
+func dynamic5hPublicAccountResetCredits(a *Account, now time.Time) (count int, nextExpire *time.Time, ok bool) {
+	if a == nil || a.Extra == nil {
+		return 0, nil, false
+	}
+	raw, exists := a.Extra[openaiQuotaResetCreditsKey]
+	if !exists || raw == nil {
+		return 0, nil, false
+	}
+	encoded, err := json.Marshal(raw)
+	if err != nil {
+		return 0, nil, false
+	}
+	var snapshot OpenAIRateLimitResetCredits
+	if err := json.Unmarshal(encoded, &snapshot); err != nil {
+		return 0, nil, false
+	}
+	if len(snapshot.Credits) == 0 {
+		return max(0, snapshot.AvailableCount), nil, true
+	}
+	for _, credit := range snapshot.Credits {
+		expires := strings.TrimSpace(credit.ExpiresAt)
+		if expires == "" {
+			count++
+			continue
+		}
+		at, err := time.Parse(time.RFC3339, expires)
+		if err != nil {
+			count++
+			continue
+		}
+		if !at.After(now) {
+			continue
+		}
+		count++
+		if nextExpire == nil || at.Before(*nextExpire) {
+			value := at
+			nextExpire = &value
+		}
+	}
+	return count, nextExpire, true
 }
 
 type dynamic5hPublicWindowSample struct {
@@ -698,6 +751,15 @@ func dynamic5hPublicPoolSummaryFor(accounts []Account, now time.Time) dynamic5hP
 			continue
 		}
 		summary.usable++
+		if !account.IsShadow() {
+			if count, nextExpire, ok := dynamic5hPublicAccountResetCredits(account, now); ok {
+				summary.resetCredits.count += count
+				summary.resetCredits.accounts++
+				if nextExpire != nil && (summary.resetCredits.nextExpireAt == nil || nextExpire.Before(*summary.resetCredits.nextExpireAt)) {
+					summary.resetCredits.nextExpireAt = nextExpire
+				}
+			}
+		}
 		if sample, ok := dynamic5hPublicFiveHourSample(account, now); ok {
 			fiveHour = append(fiveHour, sample)
 		}

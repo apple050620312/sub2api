@@ -2117,6 +2117,9 @@ export interface Dynamic5hUserStatus {
     usable_account_count?: number
     five_hour_recovery?: Dynamic5hRecoveryStep[]
     seven_day_recovery?: Dynamic5hRecoveryStep[]
+    reset_credit_count?: number
+    reset_credit_account_count?: number
+    reset_credit_next_expire_at?: string
     stale: boolean
     evaluated_at: string
     next_reset_at?: string

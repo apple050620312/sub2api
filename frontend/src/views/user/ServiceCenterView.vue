@@ -75,11 +75,11 @@
       </div>
       <div v-show="tab === 'pool'" role="tabpanel" class="space-y-6">
         <section v-if="status?.pool" class="space-y-8 rounded-lg border border-gray-200 bg-white p-6 dark:border-dark-700 dark:bg-dark-800">
-          <div><h2 class="font-semibold text-gray-900 dark:text-white">号池总览</h2><p class="mt-2 text-sm leading-6 text-gray-500">展示账号的名称与窗口状态，邮箱自动隐藏。可用量按所有可用账号计算：用满等待重置、限流、过载或暂时不可用的账号仍计入（以实际用量计算）；仅排除已停用、未参与调度或授权到期的账号。</p></div>
+          <div><h2 class="font-semibold text-gray-900 dark:text-white">号池总览</h2><p class="mt-2 text-sm leading-6 text-gray-500">可用量按所有可用账号计算：用满等待重置、限流、过载或暂时不可用的账号仍计入（以实际用量计算）；仅排除已停用、未参与调度或授权到期的账号。</p></div>
           <div class="space-y-6">
-            <div v-for="window in poolWindows" :key="window.label" :data-testid="`pool-window-${window.label}`" class="w-full rounded-lg bg-gray-50 p-6 dark:bg-dark-700/50">
-              <UsageWindowBar v-if="window.used !== undefined" large :label="`${window.label} 平均用量`" :value="window.used" />
-              <p v-else class="text-lg text-gray-500">{{ window.label }} 暂无窗口数据</p>
+            <div v-for="(window, windowIndex) in poolWindows" :key="window.label" :data-testid="windowIndex === 0 ? 'pool-window-5h' : 'pool-window-7d'" class="w-full rounded-lg bg-gray-50 p-6 dark:bg-dark-700/50">
+              <UsageWindowBar v-if="window.used !== undefined" large :label="`${window.label}平均用量`" :value="window.used" />
+              <p v-else class="text-lg text-gray-500">{{ window.label }}暂无窗口数据</p>
               <p class="mt-4 text-sm text-gray-500">
                 剩余可用 {{ formatPercent(window.available) }} · {{ window.samples }} 个账号计入<span v-if="window.missing > 0">（另有 {{ window.missing }} 个可用账号缺少窗口数据）</span>
               </p>
@@ -95,27 +95,14 @@
               </div>
             </div>
           </div>
-          <div class="overflow-x-auto">
-            <table class="min-w-full text-sm">
-              <thead><tr class="border-b text-left text-xs text-gray-500 dark:border-dark-700"><th class="px-4 py-4">账号</th><th class="px-4 py-4">5h 窗口</th><th class="px-4 py-4">7d 窗口</th><th class="px-4 py-4">状态</th></tr></thead>
-              <tbody>
-                <tr v-for="(account, index) in status.pool.accounts" :key="index" class="border-b border-gray-100 dark:border-dark-700">
-                  <td class="min-w-40 px-4 py-5"><p class="break-words font-medium">{{ account.name || '未命名账号' }}</p><p class="mt-2 text-xs text-gray-500">{{ platformLabel(account.platform) }}</p></td>
-                  <td class="min-w-56 px-4 py-5">
-                    <UsageWindowBar v-if="account.five_hour_used_percent !== undefined" label="5h 用量" :value="account.five_hour_used_percent" />
-                    <p v-else class="text-gray-500">暂无窗口数据</p>
-                    <p class="mt-3 whitespace-nowrap text-xs text-gray-500">{{ resetRemaining(account.five_hour_reset_at, account.five_hour_used_percent) }}</p>
-                  </td>
-                  <td class="min-w-56 px-4 py-5">
-                    <UsageWindowBar v-if="account.seven_day_used_percent !== undefined" label="7d 用量" :value="account.seven_day_used_percent" />
-                    <p v-else class="text-gray-500">暂无窗口数据</p>
-                    <p class="mt-3 whitespace-nowrap text-xs text-gray-500">{{ resetRemaining(account.seven_day_reset_at, account.seven_day_used_percent) }}</p>
-                  </td>
-                  <td class="whitespace-nowrap px-4 py-5">{{ accountReason(account.reason) }}</td>
-                </tr>
-              </tbody>
-            </table>
-            <p v-if="!status.pool.accounts?.length" class="py-10 text-center text-sm text-gray-500">暂无账号。</p>
+          <div data-testid="pool-reset-credits" class="flex flex-wrap items-baseline justify-between gap-3 rounded-lg bg-gray-50 p-6 dark:bg-dark-700/50">
+            <div>
+              <p class="text-lg font-medium text-gray-700 dark:text-gray-200">剩余重置卡</p>
+              <p class="mt-1 text-sm text-gray-500">
+                {{ status.pool.reset_credit_account_count ?? 0 }} 个账号有重置卡数据<span v-if="status.pool.reset_credit_next_expire_at">，最近一张于 {{ formatTime(status.pool.reset_credit_next_expire_at) }} 到期</span>
+              </p>
+            </div>
+            <p class="text-3xl font-semibold text-gray-900 dark:text-white">{{ status.pool.reset_credit_count ?? 0 }} 张</p>
           </div>
           <p class="text-sm leading-6 text-gray-500">数据更新时间：{{ formatTime(status.pool.evaluated_at) }}<span v-if="status.pool.stale" class="ml-2 text-amber-600">{{ t('dynamic5h.stale') }}</span></p>
         </section>
@@ -160,8 +147,8 @@ const poolWindows = computed(() => {
     recovery: recovery ?? [],
   })
   return [
-    build('5h', pool.five_hour_used_percent, pool.five_hour_sample_count, pool.five_hour_recovery),
-    build('7d', pool.seven_day_used_percent, pool.seven_day_sample_count, pool.seven_day_recovery),
+    build('5 小时', pool.five_hour_used_percent, pool.five_hour_sample_count, pool.five_hour_recovery),
+    build('7 天', pool.seven_day_used_percent, pool.seven_day_sample_count, pool.seven_day_recovery),
   ]
 })
 const recoveryIn = (at: string) => {
@@ -187,7 +174,7 @@ const pressureMetrics = computed(() => {
     { label: '平滑压力值', value: available ? formatPercent(pressure.pressure * 100) : '-' },
     { label: '即时压力值', value: available ? formatPercent(pressure.raw_pressure * 100) : '-' },
     { label: '进入 / 退出尖峰门槛', value: `${formatPercent(pressure.peak_threshold * 100)} / ${formatPercent(pressure.normal_threshold * 100)}` },
-    { label: '剩余 5h 容量', value: capacity(pressure.remaining_capacity) },
+    { label: '剩余 5 小时容量', value: capacity(pressure.remaining_capacity) },
     { label: '每小时消耗估计', value: capacity(pressure.burn_rate_per_hour) },
     { label: '未来五小时需求估计', value: capacity(pressure.projected_demand) },
     { label: '下一小时恢复容量', value: capacity(pressure.capacity_recovering_next_hour) },
@@ -195,16 +182,6 @@ const pressureMetrics = computed(() => {
     { label: '最近窗口恢复时间', value: pressure.next_reset_at ? formatTime(pressure.next_reset_at) : '-' },
   ]
 })
-const platformLabel = (platform: string) => ({ openai: 'OpenAI', anthropic: 'Anthropic', gemini: 'Gemini', kimi: 'Kimi', zhipu: '智谱', minimax: 'MiniMax', opencodego: 'OpenCode Go' })[platform] || '其他平台'
-const accountReason = (reason: string) => ({ included: '计入压力评估', disabled: '已停用', unschedulable: '未参与调度', credential_expired: '授权已到期', rate_limited: '上游限流中', overloaded: '上游过载中', temporarily_unavailable: '暂时不可用', seven_day_exhausted: '7d 额度已用尽', identity_mismatch: '窗口身份待确认', snapshot_missing: '窗口数据不完整', snapshot_expired: '窗口数据已过期', unsupported_platform: '此平台不支持窗口统计' })[reason] || '状态待确认'
-const resetRemaining = (reset?: string, used?: number) => {
-  if (!reset) return used === 0 ? '窗口已恢复，等待下次使用' : '恢复时间待更新'
-  const minutes = Math.ceil((new Date(reset).getTime() - Date.now()) / 60000)
-  if (minutes <= 0) return '已到恢复时间，等待更新'
-  const days = Math.floor(minutes / 1440)
-  const hours = Math.floor(minutes % 1440 / 60)
-  return `剩余 ${days ? `${days} 天 ` : ''}${hours} 小时 ${minutes % 60} 分钟`
-}
 let timer: ReturnType<typeof setInterval> | undefined
 
 const stateLabel = computed(() => t(`dynamic5h.${status.value?.state === 'peak' ? 'peak' : 'normal'}`))

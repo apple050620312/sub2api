@@ -103,6 +103,9 @@ export default {
 
   // API Keys
   keys: {
+    window5h: '5 hours',
+    window1d: '1 day',
+    window7d: '7 days',
     title: 'API Keys',
     description: 'Manage your API keys and access tokens',
     searchPlaceholder: 'Search name or key...',

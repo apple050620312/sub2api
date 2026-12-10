@@ -93,7 +93,7 @@ describe('dedicated Dynamic 5h pages', () => {
       usage_percent: 20, remaining_percent: 80,
       pool: {
         five_hour_used_percent: 40, five_hour_sample_count: 2,
-        seven_day_sample_count: 0, stale: false, usable_account_count: 3,
+        seven_day_sample_count: 0, stale: false, usable_account_count: 3, reset_credit_count: 4, reset_credit_account_count: 2,
         five_hour_recovery: [{ at: new Date(Date.now() + 90 * 60000).toISOString(), available_percent: 85, gained_percent: 25, accounts: 1 }],
         evaluated_at: '2026-10-20T00:00:00Z',
         accounts: [
@@ -119,10 +119,19 @@ describe('dedicated Dynamic 5h pages', () => {
     expect(fiveHour.text()).toContain('+25.0%')
     expect(sevenDay.text()).toContain('暂无窗口数据')
     expect(sevenDay.text()).toContain('暂无可预测的恢复时间')
-    expect(poolPanel.text()).toContain('窗口数据不完整')
-    expect(poolPanel.findAll('tbody tr')).toHaveLength(2)
-    // 5h 平均用量條（與帳號列同一元件）+ 表格中一個帳號的 5h 用量條；7d 無數據不顯示條
-    expect(poolPanel.findAll('[role="progressbar"]')).toHaveLength(2)
+    expect(fiveHour.text()).toContain('5 小时平均用量')
+    expect(sevenDay.text()).toContain('7 天暂无窗口数据')
+    expect(poolPanel.text()).not.toMatch(/\b(5h|7d)\b/)
+    const credits = poolPanel.find('[data-testid="pool-reset-credits"]')
+    expect(credits.text()).toContain('剩余重置卡')
+    expect(credits.text()).toContain('4 张')
+    expect(credits.text()).toContain('2 个账号有重置卡数据')
+    // 個別帳號不再顯示：沒有帳號表格、帳號名稱與帳號狀態
+    expect(poolPanel.find('table').exists()).toBe(false)
+    expect(poolPanel.text()).not.toContain('同名账号')
+    expect(poolPanel.text()).not.toContain('窗口数据不完整')
+    // 只剩 5h 平均用量條；7d 無數據不顯示條
+    expect(poolPanel.findAll('[role="progressbar"]')).toHaveLength(1)
     wrapper.unmount()
   })
 

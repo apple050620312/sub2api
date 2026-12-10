@@ -48,10 +48,12 @@ func TestDynamic5hPublicPoolDoesNotExposePrivateAccountData(t *testing.T) {
 	for _, private := range []string{"private@example.com", "owner@example.com", "secret-token", "credentials", "extra", "pool_capacity", "audit_logs", "actor_email"} {
 		require.NotContains(t, string(encoded), private)
 	}
-	require.Contains(t, string(encoded), "公开账号")
-	require.Len(t, status.Pool.Accounts, 3)
-	require.Equal(t, "不支持账号 [邮箱已隐藏]", status.Pool.Accounts[2].Name)
-	require.Equal(t, "unsupported_platform", status.Pool.Accounts[2].Reason)
+	// 個別帳號不回傳給一般使用者：名稱、狀態都不出現在回應中。
+	require.Empty(t, status.Pool.Accounts)
+	for _, name := range []string{"公开账号", "第二账号", "不支持账号", "unsupported_platform"} {
+		require.NotContains(t, string(encoded), name)
+	}
+	require.Equal(t, 2, status.Pool.UsableAccountCount)
 	require.NotContains(t, string(encoded), "account_id")
 }
 
@@ -240,4 +242,32 @@ func TestDynamic5hPublicPoolSummaryLimitsSteps(t *testing.T) {
 func dynamic5hPublicPoolUsage(accounts []Account, now time.Time) (fiveHour *float64, fiveHourCount int, sevenDay *float64, sevenDayCount int) {
 	summary := dynamic5hPublicPoolSummaryFor(accounts, now)
 	return summary.fiveHour.used, summary.fiveHour.count, summary.sevenDay.used, summary.sevenDay.count
+}
+
+func TestDynamic5hPublicPoolSummaryResetCredits(t *testing.T) {
+	now := time.Date(2026, 12, 11, 8, 0, 0, 0, time.UTC)
+	base := func(extra map[string]any) Account {
+		return Account{Platform: PlatformOpenAI, Type: AccountTypeOAuth, Status: StatusActive, Schedulable: true, Extra: extra}
+	}
+	parentID := int64(1)
+	withDetails := base(map[string]any{"codex_reset_credit_snapshot": map[string]any{
+		"available_count": 3,
+		"credits": []any{
+			map[string]any{"expires_at": now.Add(48 * time.Hour).Format(time.RFC3339)},
+			map[string]any{"expires_at": now.Add(-time.Hour).Format(time.RFC3339)}, // 已過期：不計
+			map[string]any{"expires_at": now.Add(24 * time.Hour).Format(time.RFC3339)},
+		},
+	}})
+	countOnly := base(map[string]any{"codex_reset_credit_snapshot": map[string]any{"available_count": 2}})
+	noSnapshot := base(map[string]any{})
+	disabled := base(map[string]any{"codex_reset_credit_snapshot": map[string]any{"available_count": 5}})
+	disabled.Status = StatusDisabled
+	shadow := base(map[string]any{"codex_reset_credit_snapshot": map[string]any{"available_count": 7}})
+	shadow.ParentAccountID = &parentID
+
+	summary := dynamic5hPublicPoolSummaryFor([]Account{withDetails, countOnly, noSnapshot, disabled, shadow}, now)
+	require.Equal(t, 4, summary.resetCredits.count, "2 張未過期 + 2 張；停用與影子帳號不計")
+	require.Equal(t, 2, summary.resetCredits.accounts)
+	require.NotNil(t, summary.resetCredits.nextExpireAt)
+	require.Equal(t, now.Add(24*time.Hour), *summary.resetCredits.nextExpireAt)
 }
