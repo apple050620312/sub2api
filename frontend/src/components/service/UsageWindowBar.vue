@@ -1,11 +1,12 @@
 <template>
   <div class="min-w-0">
-    <div class="mb-2 flex items-center justify-between gap-3">
-      <span class="text-sm font-medium text-gray-700 dark:text-gray-200">{{ label }}</span>
-      <span :class="textClass" class="shrink-0 text-sm font-semibold">{{ displayPercent }}</span>
+    <div :class="large ? 'mb-3' : 'mb-2'" class="flex items-center justify-between gap-3">
+      <span :class="large ? 'text-lg' : 'text-sm'" class="font-medium text-gray-700 dark:text-gray-200">{{ label }}</span>
+      <span :class="[textClass, large ? 'text-3xl' : 'text-sm']" class="shrink-0 font-semibold">{{ displayPercent }}</span>
     </div>
     <div
-      class="h-2.5 overflow-hidden rounded-full bg-gray-200 dark:bg-dark-600"
+      :class="large ? 'h-8' : 'h-2.5'"
+      class="overflow-hidden rounded-full bg-gray-200 dark:bg-dark-600"
       role="progressbar"
       :aria-label="label"
       :aria-valuenow="Math.min(100, normalized)"
@@ -20,7 +21,8 @@
 <script setup lang="ts">
 import { computed } from 'vue'
 
-const props = defineProps<{ label: string; value: number }>()
+// large：大尺寸（號池總覽頂部），邏輯與配色與一般尺寸完全相同。
+const props = defineProps<{ label: string; value: number; large?: boolean }>()
 
 const normalized = computed(() => Math.max(0, Number(props.value) || 0))
 const barWidth = computed(() => `${Math.min(100, normalized.value)}%`)

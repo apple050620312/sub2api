@@ -93,7 +93,8 @@ describe('dedicated Dynamic 5h pages', () => {
       usage_percent: 20, remaining_percent: 80,
       pool: {
         five_hour_used_percent: 40, five_hour_sample_count: 2,
-        seven_day_sample_count: 0, stale: false,
+        seven_day_sample_count: 0, stale: false, usable_account_count: 3,
+        five_hour_recovery: [{ at: new Date(Date.now() + 90 * 60000).toISOString(), available_percent: 85, gained_percent: 25, accounts: 1 }],
         evaluated_at: '2026-10-20T00:00:00Z',
         accounts: [
           { name: '同名账号', platform: 'openai', included: true, reason: 'included', five_hour_used_percent: 0 },
@@ -107,12 +108,21 @@ describe('dedicated Dynamic 5h pages', () => {
     expect(poolPanel.isVisible()).toBe(false)
     await wrapper.findAll('[role="tab"]')[2]!.trigger('click')
     expect(poolPanel.isVisible()).toBe(true)
-    expect(poolPanel.text()).toContain('60.0%')
-    expect(poolPanel.text()).toContain('0 个样本')
-    expect(poolPanel.text()).toContain('暂无窗口数据')
+    const fiveHour = poolPanel.find('[data-testid="pool-window-5h"]')
+    const sevenDay = poolPanel.find('[data-testid="pool-window-7d"]')
+    expect(fiveHour.text()).toContain('40.0%')
+    expect(fiveHour.text()).toContain('剩余可用 60.0%')
+    expect(fiveHour.text()).toContain('2 个账号计入')
+    expect(fiveHour.text()).toContain('另有 1 个可用账号缺少窗口数据')
+    expect(fiveHour.text()).toMatch(/1 小时 3\d 分钟后/)
+    expect(fiveHour.text()).toContain('可用 85.0%')
+    expect(fiveHour.text()).toContain('+25.0%')
+    expect(sevenDay.text()).toContain('暂无窗口数据')
+    expect(sevenDay.text()).toContain('暂无可预测的恢复时间')
     expect(poolPanel.text()).toContain('窗口数据不完整')
     expect(poolPanel.findAll('tbody tr')).toHaveLength(2)
-    expect(poolPanel.findAll('[role="progressbar"]')).toHaveLength(1)
+    // 5h 平均用量條（與帳號列同一元件）+ 表格中一個帳號的 5h 用量條；7d 無數據不顯示條
+    expect(poolPanel.findAll('[role="progressbar"]')).toHaveLength(2)
     wrapper.unmount()
   })
 

@@ -2084,6 +2084,14 @@ export interface Dynamic5hPressureStatus {
   normal_threshold: number
 }
 
+// 號池可用量因帳號窗口重置而回升後的狀態。
+export interface Dynamic5hRecoveryStep {
+  at: string
+  available_percent: number
+  gained_percent: number
+  accounts: number
+}
+
 export interface Dynamic5hUserStatus {
   quota_available: boolean
   seven_day_limit_usd: number
@@ -2106,6 +2114,9 @@ export interface Dynamic5hUserStatus {
     five_hour_sample_count: number
     seven_day_used_percent?: number
     seven_day_sample_count: number
+    usable_account_count?: number
+    five_hour_recovery?: Dynamic5hRecoveryStep[]
+    seven_day_recovery?: Dynamic5hRecoveryStep[]
     stale: boolean
     evaluated_at: string
     next_reset_at?: string

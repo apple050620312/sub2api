@@ -75,12 +75,24 @@
       </div>
       <div v-show="tab === 'pool'" role="tabpanel" class="space-y-6">
         <section v-if="status?.pool" class="space-y-8 rounded-lg border border-gray-200 bg-white p-6 dark:border-dark-700 dark:bg-dark-800">
-          <div><h2 class="font-semibold text-gray-900 dark:text-white">号池总览</h2><p class="mt-2 text-sm leading-6 text-gray-500">展示账号的名称与窗口状态，邮箱自动隐藏。5h / 7d 容量仅按已启用、可调度且有有效 OpenAI 窗口数据的账号计算；临时限流、过载或暂时不可用不会改变平均值。</p></div>
-          <div class="grid gap-5 sm:grid-cols-2">
-            <div v-for="window in poolWindows" :key="window.label" class="rounded-lg bg-gray-50 p-5 dark:bg-dark-700/50">
-              <p class="text-xs text-gray-500">{{ window.label }} 平均剩余容量</p>
-              <p class="mt-3 text-2xl font-semibold">{{ formatPercent(window.used === undefined ? undefined : Math.max(0, 100 - window.used)) }}</p>
-              <p class="mt-3 text-sm text-gray-500">平均用量 {{ formatPercent(window.used) }} · {{ window.samples }} 个样本</p>
+          <div><h2 class="font-semibold text-gray-900 dark:text-white">号池总览</h2><p class="mt-2 text-sm leading-6 text-gray-500">展示账号的名称与窗口状态，邮箱自动隐藏。可用量按所有可用账号计算：用满等待重置、限流、过载或暂时不可用的账号仍计入（以实际用量计算）；仅排除已停用、未参与调度或授权到期的账号。</p></div>
+          <div class="space-y-6">
+            <div v-for="window in poolWindows" :key="window.label" :data-testid="`pool-window-${window.label}`" class="w-full rounded-lg bg-gray-50 p-6 dark:bg-dark-700/50">
+              <UsageWindowBar v-if="window.used !== undefined" large :label="`${window.label} 平均用量`" :value="window.used" />
+              <p v-else class="text-lg text-gray-500">{{ window.label }} 暂无窗口数据</p>
+              <p class="mt-4 text-sm text-gray-500">
+                剩余可用 {{ formatPercent(window.available) }} · {{ window.samples }} 个账号计入<span v-if="window.missing > 0">（另有 {{ window.missing }} 个可用账号缺少窗口数据）</span>
+              </p>
+              <div class="mt-5 border-t border-gray-200 pt-4 dark:border-dark-600">
+                <p class="text-sm font-medium text-gray-600 dark:text-gray-300">预计恢复</p>
+                <ul v-if="window.recovery.length" class="mt-3 grid gap-2 sm:grid-cols-2 xl:grid-cols-3">
+                  <li v-for="step in window.recovery" :key="step.at" class="flex items-center justify-between gap-3 rounded-md bg-white px-3 py-2 text-sm dark:bg-dark-800">
+                    <span class="text-gray-600 dark:text-gray-300">{{ recoveryIn(step.at) }}后</span>
+                    <span class="font-medium">可用 {{ formatPercent(step.available_percent) }}<span class="ml-1 text-xs text-emerald-600 dark:text-emerald-400">+{{ step.gained_percent.toFixed(1) }}%</span><span class="ml-1 text-xs text-gray-500">· {{ step.accounts }} 个账号重置</span></span>
+                  </li>
+                </ul>
+                <p v-else class="mt-2 text-sm text-gray-500">{{ window.available !== undefined && window.available >= 99.95 ? '全部可用，无需等待恢复' : '暂无可预测的恢复时间' }}</p>
+              </div>
             </div>
           </div>
           <div class="overflow-x-auto">
@@ -125,7 +137,7 @@ import LoadingSpinner from '@/components/common/LoadingSpinner.vue'
 import ServiceSetupPanel from '@/components/service/ServiceSetupPanel.vue'
 import { getDynamic5hPressure } from '@/api/serviceCenter'
 import { useAppStore } from '@/stores/app'
-import type { Dynamic5hUserStatus } from '@/types'
+import type { Dynamic5hRecoveryStep, Dynamic5hUserStatus } from '@/types'
 
 const { t } = useI18n()
 const app = useAppStore()
@@ -135,10 +147,32 @@ const money = (value = 0) => `$${value.toFixed(2)}`
 const status = ref<Dynamic5hUserStatus | null>(null)
 const loading = ref(false)
 const formatPercent = (value?: number) => value === undefined ? '-' : `${value.toFixed(1)}%`
-const poolWindows = computed(() => status.value?.pool ? [
-  { label: '5h', used: status.value.pool.five_hour_used_percent, samples: status.value.pool.five_hour_sample_count },
-  { label: '7d', used: status.value.pool.seven_day_used_percent, samples: status.value.pool.seven_day_sample_count },
-] : [])
+const poolWindows = computed(() => {
+  const pool = status.value?.pool
+  if (!pool) return []
+  const usable = pool.usable_account_count ?? 0
+  const build = (label: string, used: number | undefined, samples: number, recovery: Dynamic5hRecoveryStep[] | undefined) => ({
+    label,
+    used,
+    samples,
+    missing: Math.max(0, usable - samples),
+    available: used === undefined ? undefined : Math.max(0, 100 - used),
+    recovery: recovery ?? [],
+  })
+  return [
+    build('5h', pool.five_hour_used_percent, pool.five_hour_sample_count, pool.five_hour_recovery),
+    build('7d', pool.seven_day_used_percent, pool.seven_day_sample_count, pool.seven_day_recovery),
+  ]
+})
+const recoveryIn = (at: string) => {
+  const minutes = Math.max(1, Math.ceil((new Date(at).getTime() - Date.now()) / 60000))
+  const days = Math.floor(minutes / 1440)
+  const hours = Math.floor(minutes % 1440 / 60)
+  const mins = minutes % 60
+  if (days > 0) return `${days} 天 ${hours} 小时`
+  if (hours > 0) return `${hours} 小时 ${mins} 分钟`
+  return `${mins} 分钟`
+}
 const pressureState = computed(() => {
   const pressure = status.value?.pool?.pressure_status
   if (!pressure?.data_available || pressure.stale) return '压力数据暂不可用'

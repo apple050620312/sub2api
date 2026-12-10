@@ -92,10 +92,12 @@ func TestDynamic5hPublicPoolUsageUsesQuotaEligibleAccountsForFiveHourAverage(t *
 	)
 	require.NotNil(t, fiveHour)
 	require.NotNil(t, sevenDay)
-	require.Equal(t, 55.0, *fiveHour, "临时运行时阻塞不应把有效的 5h 窗口从平均值中移除")
-	require.Equal(t, 30.0, *sevenDay)
-	require.Equal(t, 2, fiveHourCount)
-	require.Equal(t, 1, sevenDayCount)
+	// 號池總覽只排除帳號本身不可用（未參與調度）；限流中與 7d 用滿等重置的帳號
+	// 都算可用，以實際用量計入。
+	require.InDelta(t, (20.0+90.0+80.0)/3, *fiveHour, 1e-9)
+	require.InDelta(t, (30.0+30.0+100.0)/3, *sevenDay, 1e-9)
+	require.Equal(t, 3, fiveHourCount)
+	require.Equal(t, 3, sevenDayCount)
 }
 
 func TestDynamic5hPublicPoolUsageMatchesPressureEligibility(t *testing.T) {
@@ -157,4 +159,79 @@ func TestDynamic5hAuditDoesNotExposeHistoricalReasons(t *testing.T) {
 	encoded, err := json.Marshal(audit)
 	require.NoError(t, err)
 	require.NotContains(t, string(encoded), "reason")
+}
+
+func TestDynamic5hPublicPoolSummaryRecoveryForecast(t *testing.T) {
+	now := time.Date(2026, 12, 11, 8, 0, 0, 0, time.UTC)
+	account := func(used5h, used7d float64, reset5h, reset7d time.Duration) Account {
+		return Account{
+			Platform: PlatformOpenAI, Type: AccountTypeOAuth, Status: StatusActive, Schedulable: true,
+			Extra: map[string]any{
+				"codex_5h_used_percent": used5h,
+				"codex_7d_used_percent": used7d,
+				"codex_5h_reset_at":     now.Add(reset5h).Format(time.RFC3339),
+				"codex_7d_reset_at":     now.Add(reset7d).Format(time.RFC3339),
+			},
+		}
+	}
+	disabled := account(100, 100, time.Hour, 24*time.Hour)
+	disabled.Status = StatusDisabled
+	accounts := []Account{
+		account(100, 100, 30*time.Minute, 2*24*time.Hour), // 用滿等重置：仍計入
+		account(60, 40, 2*time.Hour, 3*24*time.Hour),
+		account(0, 0, 4*time.Hour, 5*24*time.Hour), // 空閒：沒有回升事件
+		account(20, 10, 30*time.Minute, 2*24*time.Hour),
+		disabled, // 帳號不可用：不計入
+	}
+	summary := dynamic5hPublicPoolSummaryFor(accounts, now)
+	require.Equal(t, 4, summary.usable)
+	require.Equal(t, 4, summary.fiveHour.count)
+	require.InDelta(t, 45.0, *summary.fiveHour.used, 1e-9) // (100+60+0+20)/4
+
+	steps := summary.fiveHour.recovery
+	require.Len(t, steps, 2, "同一分鐘的重置合併為一步，空閒帳號不產生事件")
+	require.Equal(t, now.Add(30*time.Minute), steps[0].At)
+	require.Equal(t, 2, steps[0].Accounts)
+	require.InDelta(t, 30.0, steps[0].GainedPercent, 1e-9)    // (100+20)/4
+	require.InDelta(t, 85.0, steps[0].AvailablePercent, 1e-9) // 55 + 30
+	require.Equal(t, now.Add(2*time.Hour), steps[1].At)
+	require.InDelta(t, 100.0, steps[1].AvailablePercent, 1e-9)
+
+	require.InDelta(t, 37.5, *summary.sevenDay.used, 1e-9) // (100+40+0+10)/4
+	require.Len(t, summary.sevenDay.recovery, 2)
+	require.InDelta(t, 100.0, summary.sevenDay.recovery[1].AvailablePercent, 1e-9)
+}
+
+func TestDynamic5hPublicPoolSummaryResetPassedCountsAsIdle(t *testing.T) {
+	now := time.Date(2026, 12, 11, 8, 0, 0, 0, time.UTC)
+	acc := Account{
+		Platform: PlatformOpenAI, Type: AccountTypeOAuth, Status: StatusActive, Schedulable: true,
+		Extra: map[string]any{
+			"codex_5h_used_percent": 100.0,
+			"codex_7d_used_percent": 100.0,
+			"codex_5h_reset_at":     now.Add(-time.Minute).Format(time.RFC3339),
+			"codex_7d_reset_at":     now.Add(-time.Minute).Format(time.RFC3339),
+		},
+	}
+	summary := dynamic5hPublicPoolSummaryFor([]Account{acc}, now)
+	require.Equal(t, 0.0, *summary.fiveHour.used)
+	require.Equal(t, 0.0, *summary.sevenDay.used)
+	require.Empty(t, summary.fiveHour.recovery)
+	require.Empty(t, summary.sevenDay.recovery)
+}
+
+func TestDynamic5hPublicPoolSummaryLimitsSteps(t *testing.T) {
+	now := time.Date(2026, 12, 11, 8, 0, 0, 0, time.UTC)
+	var accounts []Account
+	for i := 0; i < 10; i++ {
+		accounts = append(accounts, Account{
+			Platform: PlatformOpenAI, Type: AccountTypeOAuth, Status: StatusActive, Schedulable: true,
+			Extra: map[string]any{
+				"codex_5h_used_percent": 50.0,
+				"codex_5h_reset_at":     now.Add(time.Duration(i+1) * 10 * time.Minute).Format(time.RFC3339),
+			},
+		})
+	}
+	summary := dynamic5hPublicPoolSummaryFor(accounts, now)
+	require.Len(t, summary.fiveHour.recovery, dynamic5hPublicRecoverySteps)
 }

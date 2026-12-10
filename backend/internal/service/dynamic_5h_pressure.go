@@ -78,9 +78,26 @@ type Dynamic5hPublicPool struct {
 	FiveHourSampleCount int                      `json:"five_hour_sample_count"`
 	SevenDayUsedPercent *float64                 `json:"seven_day_used_percent,omitempty"`
 	SevenDaySampleCount int                      `json:"seven_day_sample_count"`
-	Stale               bool                     `json:"stale"`
-	EvaluatedAt         time.Time                `json:"evaluated_at"`
-	NextResetAt         *time.Time               `json:"next_reset_at,omitempty"`
+	// UsableAccountCount 是計入號池總覽的帳號數（帳號本身可用；用滿等重置、限流、
+	// 過載、暫時不可用都算可用）。樣本數小於此值的差額為缺少可信窗口數據的帳號。
+	UsableAccountCount int `json:"usable_account_count"`
+	// FiveHourRecovery／SevenDayRecovery 依各帳號重置時間預測的可用量恢復進程。
+	FiveHourRecovery []Dynamic5hRecoveryStep `json:"five_hour_recovery,omitempty"`
+	SevenDayRecovery []Dynamic5hRecoveryStep `json:"seven_day_recovery,omitempty"`
+	Stale            bool                    `json:"stale"`
+	EvaluatedAt      time.Time               `json:"evaluated_at"`
+	NextResetAt      *time.Time              `json:"next_reset_at,omitempty"`
+}
+
+// Dynamic5hRecoveryStep 是號池可用量在某個時間點因帳號窗口重置而回升後的狀態。
+type Dynamic5hRecoveryStep struct {
+	At time.Time `json:"at"`
+	// AvailablePercent 是此時間點之後的號池平均可用量（0–100）。
+	AvailablePercent float64 `json:"available_percent"`
+	// GainedPercent 是此時間點相較前一步回升的平均可用量。
+	GainedPercent float64 `json:"gained_percent"`
+	// Accounts 是此時間點重置的帳號數。
+	Accounts int `json:"accounts"`
 }
 
 type Dynamic5hPublicAccount struct {
@@ -587,7 +604,11 @@ func (s *Dynamic5hPressureService) PublicUserStatus(ctx context.Context, userID 
 		if err != nil {
 			return result, err
 		}
-		result.Pool.FiveHourUsedPercent, result.Pool.FiveHourSampleCount, result.Pool.SevenDayUsedPercent, result.Pool.SevenDaySampleCount = dynamic5hPublicPoolUsage(accounts, s.now().UTC())
+		summary := dynamic5hPublicPoolSummaryFor(accounts, s.now().UTC())
+		result.Pool.FiveHourUsedPercent, result.Pool.FiveHourSampleCount = summary.fiveHour.used, summary.fiveHour.count
+		result.Pool.SevenDayUsedPercent, result.Pool.SevenDaySampleCount = summary.sevenDay.used, summary.sevenDay.count
+		result.Pool.FiveHourRecovery, result.Pool.SevenDayRecovery = summary.fiveHour.recovery, summary.sevenDay.recovery
+		result.Pool.UsableAccountCount = summary.usable
 		for index := range accounts {
 			account := &accounts[index]
 			diagnostic := dynamic5hAccountDiagnostic(account, s.now().UTC())
@@ -599,34 +620,141 @@ func (s *Dynamic5hPressureService) PublicUserStatus(ctx context.Context, userID 
 }
 
 func dynamic5hPublicPoolUsage(accounts []Account, now time.Time) (fiveHour *float64, fiveHourCount int, sevenDay *float64, sevenDayCount int) {
-	var fiveHourTotal, sevenDayTotal float64
+	summary := dynamic5hPublicPoolSummaryFor(accounts, now)
+	return summary.fiveHour.used, summary.fiveHour.count, summary.sevenDay.used, summary.sevenDay.count
+}
+
+// dynamic5hPublicRecoverySteps 是每個窗口回傳的恢復進程步數上限。
+const dynamic5hPublicRecoverySteps = 6
+
+type dynamic5hPublicWindowSummary struct {
+	used     *float64
+	count    int
+	recovery []Dynamic5hRecoveryStep
+}
+
+type dynamic5hPublicPoolSummary struct {
+	usable   int
+	fiveHour dynamic5hPublicWindowSummary
+	sevenDay dynamic5hPublicWindowSummary
+}
+
+type dynamic5hPublicWindowSample struct {
+	used    float64
+	resetAt *time.Time
+}
+
+// dynamic5hPublicAccountUsable 判斷帳號本身是否可用（號池總覽的計入條件）。
+// 額度用滿等待重置、上游限流、過載或暫時不可調度都屬於「可用但暫時沒有餘量」，
+// 會以實際用量計入；只排除停用、未參與調度、授權到期、本地額度上限與非 OpenAI 帳號。
+// 此函式只用於顯示，不影響尖峰判斷使用的 dynamic5hAccountAvailable。
+func dynamic5hPublicAccountUsable(a *Account, now time.Time) bool {
+	if a == nil || !a.Schedulable || !a.IsActive() {
+		return false
+	}
+	if a.AutoPauseOnExpired && a.ExpiresAt != nil && !now.Before(*a.ExpiresAt) {
+		return false
+	}
+	if a.IsAPIKeyOrBedrock() && a.IsQuotaExceeded() {
+		return false
+	}
+	return strings.ToLower(strings.TrimSpace(a.Platform)) == PlatformOpenAI
+}
+
+func dynamic5hPublicFiveHourSample(a *Account, now time.Time) (dynamic5hPublicWindowSample, bool) {
+	window, ok := dynamic5hWindowDataForAccount(a, now)
+	if !ok || !finitePercent(window.used*100) {
+		return dynamic5hPublicWindowSample{}, false
+	}
+	sample := dynamic5hPublicWindowSample{used: clampPercent(window.used * 100)}
+	if sample.used > 0 && window.resetAt.After(now) {
+		resetAt := window.resetAt
+		sample.resetAt = &resetAt
+	}
+	return sample, true
+}
+
+func dynamic5hPublicSevenDaySample(a *Account, now time.Time) (dynamic5hPublicWindowSample, bool) {
+	if !openAICodexSnapshotIdentityTrusted(a) {
+		return dynamic5hPublicWindowSample{}, false
+	}
+	used, ok := resolveAccountExtraNumber(a.Extra, "codex_7d_used_percent")
+	if !ok || !finitePercent(used) {
+		return dynamic5hPublicWindowSample{}, false
+	}
+	reset := parseSchedulingResetAt(a.Extra["codex_7d_reset_at"])
+	if reset != nil && !reset.After(now) {
+		// 已到重置時間：視為新的空閒窗口。
+		return dynamic5hPublicWindowSample{used: 0}, true
+	}
+	sample := dynamic5hPublicWindowSample{used: clampPercent(used)}
+	if sample.used > 0 && reset != nil {
+		sample.resetAt = reset
+	}
+	return sample, true
+}
+
+func dynamic5hPublicPoolSummaryFor(accounts []Account, now time.Time) dynamic5hPublicPoolSummary {
+	var summary dynamic5hPublicPoolSummary
+	var fiveHour, sevenDay []dynamic5hPublicWindowSample
 	for index := range accounts {
 		account := &accounts[index]
-		// 平均值描述号池的额度窗口状态，临时运行时阻塞不应改变分母。
-		// 压力评估仍使用更严格的 dynamic5hAccountAvailable 判断即时调度容量。
-		if !dynamic5hAccountQuotaEligible(account, now) {
+		if !dynamic5hPublicAccountUsable(account, now) {
 			continue
 		}
-		diagnostic := dynamic5hAccountDiagnostic(account, now)
-		// 已经重置的 OpenAI 快照按新的空闲窗口处理，避免把过期百分比当作当前用量。
-		if window, ok := dynamic5hWindowDataForAccount(account, now); ok && finitePercent(window.used*100) {
-			fiveHourTotal += clampPercent(window.used * 100)
-			fiveHourCount++
+		summary.usable++
+		if sample, ok := dynamic5hPublicFiveHourSample(account, now); ok {
+			fiveHour = append(fiveHour, sample)
 		}
-		if diagnostic.Included && diagnostic.SevenDayUsed != nil && finitePercent(*diagnostic.SevenDayUsed) {
-			sevenDayTotal += clampPercent(*diagnostic.SevenDayUsed)
-			sevenDayCount++
+		if sample, ok := dynamic5hPublicSevenDaySample(account, now); ok {
+			sevenDay = append(sevenDay, sample)
 		}
 	}
-	if fiveHourCount > 0 {
-		value := fiveHourTotal / float64(fiveHourCount)
-		fiveHour = &value
+	summary.fiveHour = dynamic5hSummarizePublicWindow(fiveHour)
+	summary.sevenDay = dynamic5hSummarizePublicWindow(sevenDay)
+	return summary
+}
+
+// dynamic5hSummarizePublicWindow 計算平均用量，並依各帳號重置時間推算平均可用量的
+// 回升進程：某帳號重置時，其用量歸零，號池平均可用量增加 used/N。同一分鐘內的
+// 重置合併為一步，最多回傳 dynamic5hPublicRecoverySteps 步。
+func dynamic5hSummarizePublicWindow(samples []dynamic5hPublicWindowSample) dynamic5hPublicWindowSummary {
+	out := dynamic5hPublicWindowSummary{count: len(samples)}
+	if len(samples) == 0 {
+		return out
 	}
-	if sevenDayCount > 0 {
-		value := sevenDayTotal / float64(sevenDayCount)
-		sevenDay = &value
+	n := float64(len(samples))
+	var total float64
+	type event struct {
+		at    time.Time
+		delta float64
 	}
-	return fiveHour, fiveHourCount, sevenDay, sevenDayCount
+	events := make([]event, 0, len(samples))
+	for _, sample := range samples {
+		total += sample.used
+		if sample.resetAt != nil && sample.used > 0 {
+			events = append(events, event{at: sample.resetAt.Truncate(time.Minute), delta: sample.used / n})
+		}
+	}
+	avg := total / n
+	out.used = &avg
+	sort.Slice(events, func(i, j int) bool { return events[i].at.Before(events[j].at) })
+	available := 100 - avg
+	for _, e := range events {
+		if last := len(out.recovery) - 1; last >= 0 && out.recovery[last].At.Equal(e.at) {
+			out.recovery[last].GainedPercent += e.delta
+			available += e.delta
+			out.recovery[last].AvailablePercent = clampPercent(available)
+			out.recovery[last].Accounts++
+			continue
+		}
+		if len(out.recovery) >= dynamic5hPublicRecoverySteps {
+			break
+		}
+		available += e.delta
+		out.recovery = append(out.recovery, Dynamic5hRecoveryStep{At: e.at, AvailablePercent: clampPercent(available), GainedPercent: e.delta, Accounts: 1})
+	}
+	return out
 }
 
 func finitePercent(value float64) bool {
