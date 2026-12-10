@@ -712,7 +712,7 @@ func (h *OpenAIGatewayHandler) Responses(c *gin.Context) {
 	var lastFailoverErr *service.UpstreamFailoverError
 	var oauth429FailoverState service.OpenAIOAuth429FailoverState
 	var passthroughFailoverState openAIPassthroughFailoverState
-	var selectionRecovery openAISelectionRecovery
+	selectionRecovery := newOpenAISelectionRecovery(h.cfg)
 
 	// 生图意图的 /v1/responses 请求必须调度到确实支持 Responses API 的账号，否则
 	// 会在 forward 阶段被静默降级为无法生图的 Chat Completions 直转（#4417）。
@@ -1147,8 +1147,12 @@ func (h *OpenAIGatewayHandler) Responses(c *gin.Context) {
 					failedAccountIDs[account.ID] = struct{}{}
 					lastFailoverErr = failoverErr
 					if switchCount >= maxAccountSwitches {
-						h.handleFailoverExhausted(c, failoverErr, streamStarted)
-						return
+						if !selectionRecovery.extendSwitches(c, failoverErr, reqLog) {
+							h.handleFailoverExhausted(c, failoverErr, streamStarted)
+							return
+						}
+						// 過載恢復預算內：允許繼續換到尚未嘗試的帳號。
+						switchCount = 0
 					}
 					switchCount++
 					if h.gatewayService.ShouldStopOpenAIOAuth429Failover(account, failoverErr.StatusCode, switchCount, &oauth429FailoverState) {
@@ -1505,6 +1509,7 @@ func (h *OpenAIGatewayHandler) Messages(c *gin.Context) {
 	}
 
 	maxAccountSwitches := h.maxAccountSwitches
+	selectionRecovery := newOpenAISelectionRecovery(h.cfg)
 	switchCount := 0
 	profitVetoCount := 0
 	failedAccountIDs := make(map[int64]struct{})
@@ -1556,6 +1561,10 @@ func (h *OpenAIGatewayHandler) Messages(c *gin.Context) {
 				zap.Error(openAICompatibleSelectionErrorForLog(err, requestPlatform)),
 				zap.Int("excluded_account_count", len(failedAccountIDs)),
 			)
+			// Messages 原本沒有整池恢復；只在啟用過載恢復預算時加入，預算 0 維持舊行為。
+			if selectionRecovery.budget > 0 && selectionRecovery.next(c, failedAccountIDs, lastFailoverErr, reqLog) {
+				continue
+			}
 			if len(failedAccountIDs) == 0 {
 				if err != nil {
 					cls := classifyOpenAICompatibleNoAccountErrorFromGin(c, h.gatewayService, apiKey, currentRoutingModel, reqModel)
@@ -1792,8 +1801,12 @@ func (h *OpenAIGatewayHandler) Messages(c *gin.Context) {
 					failedAccountIDs[account.ID] = struct{}{}
 					lastFailoverErr = failoverErr
 					if switchCount >= maxAccountSwitches {
-						h.handleAnthropicFailoverExhausted(c, failoverErr, streamStarted)
-						return
+						if !selectionRecovery.extendSwitches(c, failoverErr, reqLog) {
+							h.handleAnthropicFailoverExhausted(c, failoverErr, streamStarted)
+							return
+						}
+						// 過載恢復預算內：允許繼續換到尚未嘗試的帳號。
+						switchCount = 0
 					}
 					switchCount++
 					if h.gatewayService.ShouldStopOpenAIOAuth429Failover(account, failoverErr.StatusCode, switchCount, &oauth429FailoverState) {
@@ -2589,13 +2602,24 @@ func (h *OpenAIGatewayHandler) acquireResponsesUserSlot(
 	reqLog *zap.Logger,
 ) (func(), bool) {
 	ctx := c.Request.Context()
-	userReleaseFunc, err := h.concurrencyHelper.AcquireUserSlotWithWait(c, userID, userConcurrency, reqStream, streamStarted)
+	userReleaseFunc, err := h.concurrencyHelper.acquireUserSlotWithWaitTimeout(c, userID, userConcurrency, h.openAIUserSlotWaitTimeout(), reqStream, streamStarted)
 	if err != nil {
 		reqLog.Warn("openai.user_slot_acquire_failed", zap.Error(err))
 		h.handleConcurrencyError(c, err, "user", *streamStarted)
 		return nil, false
 	}
 	return wrapReleaseOnDone(ctx, userReleaseFunc), true
+}
+
+// openAIUserSlotWaitTimeout 是使用者併發已滿時的排隊等待上限。
+// 前面的請求可能正在內部吸收上游過載（最多 openai_overload_recovery_budget_seconds），
+// 排隊時間需涵蓋該預算，避免後到的請求比過載恢復更早逾時而收到錯誤。
+func (h *OpenAIGatewayHandler) openAIUserSlotWaitTimeout() time.Duration {
+	timeout := maxConcurrencyWait
+	if h != nil && h.cfg != nil && h.cfg.Gateway.OpenAIOverloadRecoveryBudgetSeconds > 0 {
+		timeout += time.Duration(h.cfg.Gateway.OpenAIOverloadRecoveryBudgetSeconds) * time.Second
+	}
+	return timeout
 }
 
 // openAISlotAcquireResult 是账号槽位获取的三态结果。

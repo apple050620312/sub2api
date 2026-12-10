@@ -89,3 +89,39 @@ func TestOpenAIGatewayHandlerResponses_AllAccountsLongOverloadFailsFast503(t *te
 	require.Equal(t, http.StatusServiceUnavailable, rec.Code)
 	require.Contains(t, gjson.GetBytes(rec.Body.Bytes(), "error.message").String(), "servers are currently overloaded")
 }
+
+// 啟用過載恢復預算時，整池長時間過載不會立刻回 503：在預算內等待後整池重試，
+// 上游恢復即回傳成功，使用者看不到錯誤。
+func TestOpenAIGatewayHandlerResponses_AllAccountsLongOverloadRecoversWithinBudget(t *testing.T) {
+	gin.SetMode(gin.TestMode)
+	upstream := newAstraProCapturedUpstream(
+		capacityShedSSEOverloadResponse("315"),
+		capacityShedSSEOverloadResponse("335"),
+		astra200(),
+	)
+	handler := newOpenAIResponsesFailoverTestHandler(t, upstream)
+	handler.cfg.Gateway.OpenAIOverloadRecoveryBudgetSeconds = 2
+	c, rec := newAstraProFailoverContext(t, astraProRequestBody)
+	handler.Responses(c)
+	_, accountIDs, _ := upstream.snapshot()
+	require.Len(t, accountIDs, 3, "兩個帳號都過載後，預算內整池重試第三次")
+	require.Equal(t, http.StatusOK, rec.Code)
+	require.Equal(t, "completed", gjson.GetBytes(rec.Body.Bytes(), "status").String())
+}
+
+// 預算用完仍無法恢復時才回錯誤。
+func TestOpenAIGatewayHandlerResponses_AllAccountsLongOverloadBudgetExhausted(t *testing.T) {
+	gin.SetMode(gin.TestMode)
+	answers := make([]*http.Response, 0, 64)
+	for i := 0; i < 64; i++ {
+		answers = append(answers, capacityShedSSEOverloadResponse("315"))
+	}
+	upstream := newAstraProCapturedUpstream(answers...)
+	handler := newOpenAIResponsesFailoverTestHandler(t, upstream)
+	handler.cfg.Gateway.OpenAIOverloadRecoveryBudgetSeconds = 1
+	c, rec := newAstraProFailoverContext(t, astraProRequestBody)
+	handler.Responses(c)
+	_, accountIDs, _ := upstream.snapshot()
+	require.GreaterOrEqual(t, len(accountIDs), 3, "預算內至少整池重試一次")
+	require.Equal(t, http.StatusServiceUnavailable, rec.Code)
+}

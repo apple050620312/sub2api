@@ -7,6 +7,7 @@ import (
 
 	"github.com/gin-gonic/gin"
 
+	"github.com/Wei-Shaw/sub2api/internal/config"
 	"github.com/Wei-Shaw/sub2api/internal/pkg/logger"
 	"github.com/Wei-Shaw/sub2api/internal/service"
 	"go.uber.org/zap"
@@ -60,6 +61,14 @@ const (
 	// openAIPoolRecoveryBaseDelay 恢复轮的基础等待，按轮次线性递增；上游给出
 	// retry-after 时优先使用，两者都受 maxRequestScopedRetryDelay 封顶。
 	openAIPoolRecoveryBaseDelay = 2 * time.Second
+	// maxOpenAIPoolRecoveryRoundsWithBudget 啟用總等待預算時的整池恢復輪數硬上限
+	// （預算才是主要邊界，此值只防止極小延遲時空轉）。
+	maxOpenAIPoolRecoveryRoundsWithBudget = 30
+	// maxOpenAIPoolRecoveryDelay 啟用總等待預算時單輪最長等待；上游 Retry-After
+	// 更長時也只等到此值即換回帳號池重試，並受剩餘預算限制。
+	maxOpenAIPoolRecoveryDelay = 15 * time.Second
+	// maxOpenAISwitchExtensions 啟用總等待預算時，換號上限可被延長的次數上限。
+	maxOpenAISwitchExtensions = 20
 )
 
 // openAISelectionRecovery 是 OpenAI 选号失败时的请求级有界恢复状态。
@@ -75,6 +84,72 @@ const (
 type openAISelectionRecovery struct {
 	modelCooldownBypassed bool
 	poolRounds            int
+
+	// budget 是過載恢復的總等待預算（gateway.openai_overload_recovery_budget_seconds）。
+	// 0 表示沿用舊行為：固定 maxOpenAIPoolRecoveryRounds 輪、不延長換號上限。
+	budget           time.Duration
+	deadline         time.Time
+	switchExtensions int
+	now              func() time.Time
+}
+
+// newOpenAISelectionRecovery 依設定建立恢復狀態。
+func newOpenAISelectionRecovery(cfg *config.Config) openAISelectionRecovery {
+	r := openAISelectionRecovery{}
+	if cfg != nil && cfg.Gateway.OpenAIOverloadRecoveryBudgetSeconds > 0 {
+		r.budget = time.Duration(cfg.Gateway.OpenAIOverloadRecoveryBudgetSeconds) * time.Second
+	}
+	return r
+}
+
+func (r *openAISelectionRecovery) clock() time.Time {
+	if r.now != nil {
+		return r.now()
+	}
+	return time.Now()
+}
+
+// eligible 依是否啟用預算選擇判斷規則。
+func (r *openAISelectionRecovery) eligible(failoverErr *service.UpstreamFailoverError) bool {
+	if r != nil && r.budget > 0 {
+		return openAIOverloadRecoveryEligible(failoverErr)
+	}
+	return openAIPoolRecoveryEligible(failoverErr)
+}
+
+// remaining 回傳剩餘預算；第一次呼叫時開始計時。
+func (r *openAISelectionRecovery) remaining() time.Duration {
+	now := r.clock()
+	if r.deadline.IsZero() {
+		r.deadline = now.Add(r.budget)
+	}
+	return r.deadline.Sub(now)
+}
+
+// extendSwitches 在換號次數用完、但最後一次失敗屬於可恢復的上游過載或瞬時 5xx 時，
+// 只要仍在總等待預算內就允許繼續換到尚未嘗試的帳號，避免帳號池較大時
+// 連續幾個帳號過載就把錯誤回給使用者。已失敗帳號仍留在排除集合，
+// 帳號池用完後由 next 依預算等待並整池重試。
+func (r *openAISelectionRecovery) extendSwitches(c *gin.Context, lastFailoverErr *service.UpstreamFailoverError, reqLog *zap.Logger) bool {
+	if r == nil || r.budget <= 0 || c == nil || c.Request == nil || c.Request.Context().Err() != nil {
+		return false
+	}
+	if r.switchExtensions >= maxOpenAISwitchExtensions || !openAIOverloadRecoveryEligible(lastFailoverErr) {
+		return false
+	}
+	remaining := r.remaining()
+	if remaining <= 0 {
+		return false
+	}
+	r.switchExtensions++
+	if reqLog != nil {
+		reqLog.Warn("openai.overload_recovery_extend_switches",
+			zap.Int("extension", r.switchExtensions),
+			zap.Int("upstream_status", lastFailoverErr.StatusCode),
+			zap.Duration("budget_remaining", remaining),
+		)
+	}
+	return true
 }
 
 // next 返回 true 表示调用方应 continue 重新选号；false 表示按原有逻辑返回错误。
@@ -92,18 +167,36 @@ func (r *openAISelectionRecovery) next(c *gin.Context, failedAccountIDs map[int6
 		}
 		return true
 	}
-	if len(failedAccountIDs) == 0 || r.poolRounds >= maxOpenAIPoolRecoveryRounds || !openAIPoolRecoveryEligible(lastFailoverErr) {
+	if len(failedAccountIDs) == 0 || !r.eligible(lastFailoverErr) {
+		return false
+	}
+	maxRounds := maxOpenAIPoolRecoveryRounds
+	var remaining time.Duration
+	if r.budget > 0 {
+		maxRounds = maxOpenAIPoolRecoveryRoundsWithBudget
+		remaining = r.remaining()
+		if remaining <= 0 {
+			return false
+		}
+	}
+	if r.poolRounds >= maxRounds {
 		return false
 	}
 	r.poolRounds++
-	delay := openAIPoolRecoveryDelay(lastFailoverErr, r.poolRounds)
+	var delay time.Duration
+	if r.budget > 0 {
+		delay = openAIPoolRecoveryBudgetDelay(lastFailoverErr, r.poolRounds, remaining)
+	} else {
+		delay = openAIPoolRecoveryDelay(lastFailoverErr, r.poolRounds)
+	}
 	if reqLog != nil {
 		reqLog.Warn("openai.pool_recovery_retry",
 			zap.Int("round", r.poolRounds),
-			zap.Int("max_rounds", maxOpenAIPoolRecoveryRounds),
+			zap.Int("max_rounds", maxRounds),
 			zap.Int("excluded_account_count", len(failedAccountIDs)),
 			zap.Int("upstream_status", lastFailoverErr.StatusCode),
 			zap.Duration("retry_delay", delay),
+			zap.Duration("budget_remaining", remaining),
 		)
 	}
 	select {
@@ -119,6 +212,7 @@ func (r *openAISelectionRecovery) next(c *gin.Context, failedAccountIDs map[int6
 
 // openAIPoolRecoveryEligible 判断最后一次 failover 错误是否值得在耗尽可选账号后回到
 // 已失败账号重试：仅限 Retry-After 未超出等待上限的请求级降载，或上游 5xx 类瞬时故障。
+// 這是未啟用過載恢復預算（預算 0）時的舊判斷。
 func openAIPoolRecoveryEligible(failoverErr *service.UpstreamFailoverError) bool {
 	if failoverErr == nil || failoverErr.IsCredentialFailure() {
 		return false
@@ -126,7 +220,24 @@ func openAIPoolRecoveryEligible(failoverErr *service.UpstreamFailoverError) bool
 	if failoverErr.RequestScopedTransient {
 		return failoverErr.UpstreamRetryAfter <= maxRequestScopedRetryDelay
 	}
-	switch failoverErr.StatusCode {
+	return openAITransientUpstreamStatus(failoverErr.StatusCode)
+}
+
+// openAIOverloadRecoveryEligible 是啟用過載恢復預算時的判斷：上游 Retry-After 較長
+// 的請求級降載同樣恢復（等待受單輪上限與剩餘預算約束），不因 Retry-After 長就
+// 直接把 503 回給使用者。憑證失效、429 限額與 4xx 仍不恢復。
+func openAIOverloadRecoveryEligible(failoverErr *service.UpstreamFailoverError) bool {
+	if failoverErr == nil || failoverErr.IsCredentialFailure() {
+		return false
+	}
+	if failoverErr.RequestScopedTransient {
+		return true
+	}
+	return openAITransientUpstreamStatus(failoverErr.StatusCode)
+}
+
+func openAITransientUpstreamStatus(status int) bool {
+	switch status {
 	case http.StatusInternalServerError, http.StatusBadGateway, http.StatusServiceUnavailable,
 		http.StatusGatewayTimeout:
 		return true
@@ -147,6 +258,31 @@ func openAIPoolRecoveryDelay(failoverErr *service.UpstreamFailoverError, round i
 	}
 	if delay > maxRequestScopedRetryDelay {
 		delay = maxRequestScopedRetryDelay
+	}
+	return delay
+}
+
+// openAIPoolRecoveryBudgetDelay 是啟用總等待預算時的單輪等待：優先依上游
+// Retry-After，其次同帳號重試延遲，最後按輪次線性遞增；受單輪上限與剩餘預算限制。
+func openAIPoolRecoveryBudgetDelay(failoverErr *service.UpstreamFailoverError, round int, remaining time.Duration) time.Duration {
+	delay := time.Duration(0)
+	if failoverErr != nil {
+		delay = failoverErr.UpstreamRetryAfter
+		if delay <= 0 {
+			delay = failoverErr.SameAccountRetryDelay
+		}
+	}
+	if delay <= 0 {
+		if round < 1 {
+			round = 1
+		}
+		delay = openAIPoolRecoveryBaseDelay * time.Duration(round)
+	}
+	if delay > maxOpenAIPoolRecoveryDelay {
+		delay = maxOpenAIPoolRecoveryDelay
+	}
+	if remaining > 0 && delay > remaining {
+		delay = remaining
 	}
 	return delay
 }
