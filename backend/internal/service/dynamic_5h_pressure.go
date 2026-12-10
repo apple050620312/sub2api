@@ -619,11 +619,6 @@ func (s *Dynamic5hPressureService) PublicUserStatus(ctx context.Context, userID 
 	return result, nil
 }
 
-func dynamic5hPublicPoolUsage(accounts []Account, now time.Time) (fiveHour *float64, fiveHourCount int, sevenDay *float64, sevenDayCount int) {
-	summary := dynamic5hPublicPoolSummaryFor(accounts, now)
-	return summary.fiveHour.used, summary.fiveHour.count, summary.sevenDay.used, summary.sevenDay.count
-}
-
 // dynamic5hPublicRecoverySteps 是每個窗口回傳的恢復進程步數上限。
 const dynamic5hPublicRecoverySteps = 6
 

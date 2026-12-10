@@ -235,3 +235,9 @@ func TestDynamic5hPublicPoolSummaryLimitsSteps(t *testing.T) {
 	summary := dynamic5hPublicPoolSummaryFor(accounts, now)
 	require.Len(t, summary.fiveHour.recovery, dynamic5hPublicRecoverySteps)
 }
+
+// dynamic5hPublicPoolUsage 是測試用的平均值摘要包裝。
+func dynamic5hPublicPoolUsage(accounts []Account, now time.Time) (fiveHour *float64, fiveHourCount int, sevenDay *float64, sevenDayCount int) {
+	summary := dynamic5hPublicPoolSummaryFor(accounts, now)
+	return summary.fiveHour.used, summary.fiveHour.count, summary.sevenDay.used, summary.sevenDay.count
+}
