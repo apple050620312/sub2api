@@ -75,7 +75,7 @@
       </div>
       <div v-show="tab === 'pool'" role="tabpanel" class="space-y-6">
         <section v-if="status?.pool" class="space-y-8 rounded-lg border border-gray-200 bg-white p-6 dark:border-dark-700 dark:bg-dark-800">
-          <div><h2 class="font-semibold text-gray-900 dark:text-white">号池总览</h2><p class="mt-2 text-sm leading-6 text-gray-500">可用量按所有可用账号计算：用满等待重置、限流、过载或暂时不可用的账号仍计入（以实际用量计算）；仅排除已停用、未参与调度或授权到期的账号。</p></div>
+          <div><h2 class="font-semibold text-gray-900 dark:text-white">号池总览</h2><p class="mt-2 text-sm leading-6 text-gray-500">可用量按所有可用账号计算：用满等待重置、限流、过载或暂时不可用的账号仍计入（以实际用量计算）；仅排除已停用、未参与调度或授权到期的账号。7 天额度已用满的账号即使 5 小时窗口有余量也无法使用，5 小时按用满计算，并在 7 天重置时才恢复。</p></div>
           <div class="space-y-6">
             <div v-for="(window, windowIndex) in poolWindows" :key="window.label" :data-testid="windowIndex === 0 ? 'pool-window-5h' : 'pool-window-7d'" class="w-full rounded-lg bg-gray-50 p-6 dark:bg-dark-700/50">
               <UsageWindowBar v-if="window.used !== undefined" large :label="`${window.label}平均用量`" :value="window.used" />

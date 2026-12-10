@@ -760,11 +760,18 @@ func dynamic5hPublicPoolSummaryFor(accounts []Account, now time.Time) dynamic5hP
 				}
 			}
 		}
-		if sample, ok := dynamic5hPublicFiveHourSample(account, now); ok {
-			fiveHour = append(fiveHour, sample)
+		sevenDaySample, hasSevenDay := dynamic5hPublicSevenDaySample(account, now)
+		if hasSevenDay {
+			sevenDay = append(sevenDay, sevenDaySample)
 		}
-		if sample, ok := dynamic5hPublicSevenDaySample(account, now); ok {
-			sevenDay = append(sevenDay, sample)
+		if sample, ok := dynamic5hPublicFiveHourSample(account, now); ok {
+			// 7 天額度已用滿時，即使 5 小時窗口是空的也無法使用：5 小時視為用滿，
+			// 並在 7 天重置時才恢復（沒有重置時間則不列入恢復預測）。
+			if hasSevenDay && sevenDaySample.used >= 100 {
+				sample.used = 100
+				sample.resetAt = sevenDaySample.resetAt
+			}
+			fiveHour = append(fiveHour, sample)
 		}
 	}
 	summary.fiveHour = dynamic5hSummarizePublicWindow(fiveHour)

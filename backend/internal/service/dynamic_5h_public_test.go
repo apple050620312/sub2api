@@ -96,7 +96,8 @@ func TestDynamic5hPublicPoolUsageUsesQuotaEligibleAccountsForFiveHourAverage(t *
 	require.NotNil(t, sevenDay)
 	// 號池總覽只排除帳號本身不可用（未參與調度）；限流中與 7d 用滿等重置的帳號
 	// 都算可用，以實際用量計入。
-	require.InDelta(t, (20.0+90.0+80.0)/3, *fiveHour, 1e-9)
+	// exhausted 帳號 7 天已用滿：5 小時以用滿（100%）計算。
+	require.InDelta(t, (20.0+90.0+100.0)/3, *fiveHour, 1e-9)
 	require.InDelta(t, (30.0+30.0+100.0)/3, *sevenDay, 1e-9)
 	require.Equal(t, 3, fiveHourCount)
 	require.Equal(t, 3, sevenDayCount)
@@ -191,13 +192,16 @@ func TestDynamic5hPublicPoolSummaryRecoveryForecast(t *testing.T) {
 	require.InDelta(t, 45.0, *summary.fiveHour.used, 1e-9) // (100+60+0+20)/4
 
 	steps := summary.fiveHour.recovery
-	require.Len(t, steps, 2, "同一分鐘的重置合併為一步，空閒帳號不產生事件")
+	// 第一個帳號 7 天也用滿：它的 5 小時要等 7 天重置（2 天後）才恢復，不在 30 分鐘後。
+	require.Len(t, steps, 3, "空閒帳號不產生事件")
 	require.Equal(t, now.Add(30*time.Minute), steps[0].At)
-	require.Equal(t, 2, steps[0].Accounts)
-	require.InDelta(t, 30.0, steps[0].GainedPercent, 1e-9)    // (100+20)/4
-	require.InDelta(t, 85.0, steps[0].AvailablePercent, 1e-9) // 55 + 30
+	require.Equal(t, 1, steps[0].Accounts)
+	require.InDelta(t, 5.0, steps[0].GainedPercent, 1e-9)     // 20/4
+	require.InDelta(t, 60.0, steps[0].AvailablePercent, 1e-9) // 55 + 5
 	require.Equal(t, now.Add(2*time.Hour), steps[1].At)
-	require.InDelta(t, 100.0, steps[1].AvailablePercent, 1e-9)
+	require.InDelta(t, 75.0, steps[1].AvailablePercent, 1e-9)
+	require.Equal(t, now.Add(2*24*time.Hour), steps[2].At)
+	require.InDelta(t, 100.0, steps[2].AvailablePercent, 1e-9)
 
 	require.InDelta(t, 37.5, *summary.sevenDay.used, 1e-9) // (100+40+0+10)/4
 	require.Len(t, summary.sevenDay.recovery, 2)
@@ -270,4 +274,34 @@ func TestDynamic5hPublicPoolSummaryResetCredits(t *testing.T) {
 	require.Equal(t, 2, summary.resetCredits.accounts)
 	require.NotNil(t, summary.resetCredits.nextExpireAt)
 	require.Equal(t, now.Add(24*time.Hour), *summary.resetCredits.nextExpireAt)
+}
+
+// 7 天用滿的帳號即使 5 小時是空的也不能用：5 小時以用滿計算，並在 7 天重置時才恢復。
+func TestDynamic5hPublicPoolSummarySevenDayExhaustedBlocksFiveHour(t *testing.T) {
+	now := time.Date(2026, 12, 11, 8, 0, 0, 0, time.UTC)
+	account := func(used5h, used7d float64, reset5h, reset7d time.Duration) Account {
+		return Account{
+			Platform: PlatformOpenAI, Type: AccountTypeOAuth, Status: StatusActive, Schedulable: true,
+			Extra: map[string]any{
+				"codex_5h_used_percent": used5h,
+				"codex_7d_used_percent": used7d,
+				"codex_5h_reset_at":     now.Add(reset5h).Format(time.RFC3339),
+				"codex_7d_reset_at":     now.Add(reset7d).Format(time.RFC3339),
+			},
+		}
+	}
+	summary := dynamic5hPublicPoolSummaryFor([]Account{
+		account(0, 100, 3*time.Hour, 2*24*time.Hour), // 5 小時空、7 天滿：不能用
+		account(20, 50, time.Hour, 3*24*time.Hour),
+	}, now)
+	require.InDelta(t, 60.0, *summary.fiveHour.used, 1e-9, "(100+20)/2")
+	steps := summary.fiveHour.recovery
+	require.Len(t, steps, 2)
+	require.Equal(t, now.Add(time.Hour), steps[0].At, "一般帳號在 5 小時重置時恢復")
+	require.Equal(t, now.Add(2*24*time.Hour), steps[1].At, "7 天用滿的帳號要等 7 天重置才恢復 5 小時可用量")
+	require.InDelta(t, 100.0, steps[1].AvailablePercent, 1e-9)
+
+	// 7 天已到重置時間：恢復正常，5 小時照實際用量計算。
+	recovered := dynamic5hPublicPoolSummaryFor([]Account{account(0, 100, 3*time.Hour, -time.Minute)}, now)
+	require.InDelta(t, 0.0, *recovered.fiveHour.used, 1e-9)
 }
