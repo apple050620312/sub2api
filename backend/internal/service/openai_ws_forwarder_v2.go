@@ -390,7 +390,7 @@ func (s *OpenAIGatewayService) forwardOpenAIWSV2(
 	upstreamReadCtx := ctx
 	upstreamReadDetached := false
 	clientRequestCanceled := func() bool {
-		return ctx != nil && errors.Is(ctx.Err(), context.Canceled)
+		return ctx != nil && errors.Is(ctx.Err(), context.Canceled) && !OpenAIOverloadReplayExpired(ctx)
 	}
 	markClientDisconnected := func(cause string) {
 		if clientDisconnected {

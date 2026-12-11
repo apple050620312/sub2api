@@ -174,7 +174,7 @@ func (h *OpenAIGatewayHandler) ChatCompletions(c *gin.Context) {
 	sameAccountRetryCount := make(map[int64]int)
 	var lastFailoverErr *service.UpstreamFailoverError
 	var oauth429FailoverState service.OpenAIOAuth429FailoverState
-	selectionRecovery := newOpenAISelectionRecovery(h.cfg)
+	selectionRecovery := newOpenAISelectionRecovery(h.cfg, requestStart)
 
 	// 分组利润控制：chat completions 文本入口请求级装门并固定 pricingAt。
 	ccPricingCtx, pricingAt := h.gatewayService.WithOpenAIRequestPricingContext(c.Request.Context(), apiKey.GroupID)
@@ -191,9 +191,14 @@ func (h *OpenAIGatewayHandler) ChatCompletions(c *gin.Context) {
 		if failoverClientGone(c) {
 			return
 		}
+		if !selectionRecovery.retryFits(lastFailoverErr, 0) {
+			h.handleFailoverExhausted(c, lastFailoverErr, streamStarted)
+			return
+		}
 		reqLog.Debug("openai_chat_completions.account_selecting", zap.Int("excluded_account_count", len(failedAccountIDs)))
+		candidateCtx, finishSelection := selectionRecovery.selectionContext(selectionCtx, lastFailoverErr)
 		selection, scheduleDecision, err := h.gatewayService.SelectAccountWithSchedulerForCapability(
-			selectionCtx,
+			candidateCtx,
 			apiKey.GroupID,
 			"",
 			sessionHash,
@@ -206,6 +211,14 @@ func (h *OpenAIGatewayHandler) ChatCompletions(c *gin.Context) {
 			true,
 			requestPlatform,
 		)
+		finishSelection()
+		if !selectionRecovery.retryFits(lastFailoverErr, 0) {
+			if release := selectionReleaseFunc(selection); release != nil {
+				release()
+			}
+			h.handleFailoverExhausted(c, lastFailoverErr, streamStarted)
+			return
+		}
 		if err != nil {
 			if failoverClientGone(c) {
 				reqLog.Info("openai_chat_completions.account_select_aborted_client_disconnected", zap.Error(err))
@@ -306,6 +319,7 @@ func (h *OpenAIGatewayHandler) ChatCompletions(c *gin.Context) {
 			}
 		}
 
+		selectionRecovery.limitAccountWait(selection, lastFailoverErr)
 		accountReleaseFunc, slotResult := h.acquireResponsesAccountSlot(c, apiKey.GroupID, sessionHash, selection, reqStream, &streamStarted, reqLog)
 		if slotResult == openAISlotAcquireProfitVetoed {
 			// 利润终检否决：排除该账号重新选号；否决次数达上限则按无可用账号终止。
@@ -344,7 +358,9 @@ func (h *OpenAIGatewayHandler) ChatCompletions(c *gin.Context) {
 			if isPoolAttempt {
 				forwardCtx = attemptPolicy.AttemptCtx
 			}
-			return h.gatewayService.ForwardAsChatCompletions(forwardCtx, c, account, forwardBody, promptCacheKey, "")
+			return selectionRecovery.forward(c, forwardCtx, lastFailoverErr, func(ctx context.Context) (*service.OpenAIForwardResult, error) {
+				return h.gatewayService.ForwardAsChatCompletions(ctx, c, account, forwardBody, promptCacheKey, "")
+			})
 		}()
 		var cyberBlockBodyChat []byte
 		if service.GetOpsCyberPolicy(c) != nil {
@@ -440,12 +456,18 @@ func (h *OpenAIGatewayHandler) ChatCompletions(c *gin.Context) {
 						h.handleFailoverExhausted(c, failoverErr, streamStarted)
 						return
 					}
+					lastFailoverErr = failoverErr
+					if !selectionRecovery.retryFits(failoverErr, 0) {
+						h.handleFailoverExhausted(c, failoverErr, streamStarted)
+						return
+					}
 					// Pool mode: retry on the same account
 					if failoverErr.RetryableOnSameAccount {
 						retryLimit := effectiveSameAccountRetryLimit(failoverErr, account)
-						if sameAccountRetryAllowed(failoverErr, sameAccountRetryCount[account.ID], retryLimit) {
+						retryDelay := sameAccountRetryDelayFor(failoverErr, sameAccountRetryCount[account.ID]+1)
+						if sameAccountRetryAllowed(failoverErr, sameAccountRetryCount[account.ID], retryLimit) &&
+							selectionRecovery.retryFits(failoverErr, retryDelay) {
 							sameAccountRetryCount[account.ID]++
-							retryDelay := sameAccountRetryDelayFor(failoverErr, sameAccountRetryCount[account.ID])
 							retryFields := appendUpstreamRetryAfterField([]zap.Field{
 								zap.Int64("account_id", account.ID),
 								zap.Int("upstream_status", failoverErr.StatusCode),
@@ -464,15 +486,10 @@ func (h *OpenAIGatewayHandler) ChatCompletions(c *gin.Context) {
 						}
 					}
 					h.gatewayService.RecordOpenAIAccountSwitch()
-					failedAccountIDs[account.ID] = struct{}{}
-					lastFailoverErr = failoverErr
-					if switchCount >= maxAccountSwitches {
-						if !selectionRecovery.extendSwitches(c, failoverErr, reqLog) {
-							h.handleFailoverExhausted(c, failoverErr, streamStarted)
-							return
-						}
-						// 過載恢復預算內：允許繼續換到尚未嘗試的帳號。
-						switchCount = 0
+					selectionRecovery.excludeAccount(failedAccountIDs, account.ID, failoverErr)
+					if switchCount >= maxAccountSwitches && !selectionRecovery.extendSwitches(c, failoverErr, reqLog) {
+						h.handleFailoverExhausted(c, failoverErr, streamStarted)
+						return
 					}
 					switchCount++
 					if h.gatewayService.ShouldStopOpenAIOAuth429Failover(account, failoverErr.StatusCode, switchCount, &oauth429FailoverState) {

@@ -2893,7 +2893,7 @@ func TestOpenAIOverloadRecoveryBudgetDefaultAndValidation(t *testing.T) {
 	resetViperWithJWTSecret(t)
 	cfg, err := Load()
 	require.NoError(t, err)
-	require.Equal(t, 60, cfg.Gateway.OpenAIOverloadRecoveryBudgetSeconds)
+	require.Equal(t, 120, cfg.Gateway.OpenAIOverloadRecoveryBudgetSeconds)
 	cfg.Gateway.OpenAIOverloadRecoveryBudgetSeconds = 601
 	require.EqualError(t, cfg.Validate(), "gateway.openai_overload_recovery_budget_seconds must be between 0 and 600")
 	cfg.Gateway.OpenAIOverloadRecoveryBudgetSeconds = 0

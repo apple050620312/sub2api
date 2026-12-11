@@ -375,11 +375,11 @@ gateway:
   # GPT-5.5 is API-only after its ChatGPT Codex retirement; subscription
   # requests skip this retired fallback and keep their selected model.
   openai_compact_model: "gpt-5.5"
-  # OpenAI 上游过载／瞬时 5xx 时，单一请求在内部换号与整池重试的总等待预算（秒）。
-  # 预算内不把 503 回给用户；用户并发已满时的排队等待会同步延长此预算。
-  # 0 = 旧行为（Retry-After > 8 秒直接回 503）。范围 0–600。
+  # OpenAI 过载与瞬时故障重试期限，从 HTTP 请求进入网关开始计时（秒）。
+  # 默认 120 秒，为 Cloudflare 默认 125 秒读超时预留 5 秒。更大的旧配置按 120 秒执行。
+  # 0 使用原有按次数限制的恢复策略。
   # 环境变量：GATEWAY_OPENAI_OVERLOAD_RECOVERY_BUDGET_SECONDS
-  openai_overload_recovery_budget_seconds: 60
+  openai_overload_recovery_budget_seconds: 120
   # ChatGPT Frameless Live 单会话硬上限（秒）。
   live:
     max_session_duration_seconds: 3600

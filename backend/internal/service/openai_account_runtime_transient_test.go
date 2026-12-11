@@ -74,20 +74,20 @@ func TestHandleOpenAITransientError_OAuthUsesModelScope(t *testing.T) {
 	require.False(t, svc.isOpenAIAccountModelRuntimeBlocked(account, "gpt-6.1-sol"))
 }
 
-func TestHandleOpenAIStreamTerminalCapacityShedKeepsOAuthModelCooldown(t *testing.T) {
+func TestOpenAICapacityShedLeavesAccountModelSchedulable(t *testing.T) {
 	svc := &OpenAIGatewayService{}
 	svc.rateLimitService = NewRateLimitService(transientCooldownAccountRepo{}, nil, &config.Config{}, nil, nil)
 	account := &Account{ID: 5112, Platform: PlatformOpenAI, Type: AccountTypeOAuth}
 	payload := []byte(`{"type":"response.failed","response":{"error":{"code":"server_is_overloaded","message":"Our servers are currently overloaded. Please try again later."}}}`)
+	httpBody := []byte(`{"error":{"code":"server_is_overloaded","message":"Our servers are currently overloaded. Please try again later."}}`)
 
-	for range 2 {
+	for range 4 {
 		status, disabled := svc.handleOpenAIStreamTerminalAccountSideEffects(nil, account, payload, "Our servers are currently overloaded. Please try again later.", nil, "gpt-6.1-sol")
 		require.Equal(t, http.StatusServiceUnavailable, status)
 		require.False(t, disabled)
+		require.False(t, svc.handleOpenAIAccountUpstreamError(context.Background(), account, http.StatusServiceUnavailable, nil, httpBody, "gpt-6.1-sol"))
+		require.False(t, svc.isOpenAIAccountRequestRuntimeBlocked(account, "gpt-6.1-sol"))
 	}
-	require.False(t, svc.isOpenAIAccountRuntimeBlocked(account))
-	require.True(t, svc.isOpenAIAccountModelRuntimeBlocked(account, "gpt-6.1-sol"))
-	require.False(t, svc.isOpenAIAccountModelRuntimeBlocked(account, "codex-auto-review"))
 }
 
 func TestHandleOpenAITransientError_529RemainsOverloadOnly(t *testing.T) {

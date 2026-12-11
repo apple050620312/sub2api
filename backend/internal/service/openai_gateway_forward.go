@@ -958,6 +958,9 @@ func (s *OpenAIGatewayService) Forward(ctx context.Context, c *gin.Context, acco
 			if wsErr == nil {
 				break
 			}
+			if OpenAIOverloadReplayExpired(ctx) {
+				return wsResult, context.DeadlineExceeded
+			}
 			if c != nil && c.Writer != nil && c.Writer.Written() {
 				break
 			}

@@ -5,6 +5,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/Wei-Shaw/sub2api/internal/config"
@@ -107,7 +108,9 @@ func (f *fakeRecoveryClock) now() time.Time { return f.t }
 
 func newBudgetRecovery(budget time.Duration) (*openAISelectionRecovery, *fakeRecoveryClock) {
 	clock := &fakeRecoveryClock{t: time.Unix(1_700_000_000, 0)}
-	return &openAISelectionRecovery{modelCooldownBypassed: true, budget: budget, now: clock.now}, clock
+	return &openAISelectionRecovery{
+		modelCooldownBypassed: true, budget: budget, deadline: clock.t.Add(budget), now: clock.now,
+	}, clock
 }
 
 func TestOpenAIOverloadRecoveryEligible_LongRetryAfterStillRecovered(t *testing.T) {
@@ -121,21 +124,61 @@ func TestOpenAIOverloadRecoveryEligible_LongRetryAfterStillRecovered(t *testing.
 }
 
 func TestOpenAISelectionRecovery_BudgetAllowsMoreThanLegacyRounds(t *testing.T) {
-	c, cancel := newPoolRecoveryTestContext(t)
-	defer cancel()
-	r, clock := newBudgetRecovery(60 * time.Second)
-	lastErr := &service.UpstreamFailoverError{StatusCode: http.StatusServiceUnavailable, RequestScopedTransient: true, SameAccountRetryDelay: time.Millisecond}
-
-	rounds := 0
-	for rounds < maxOpenAIPoolRecoveryRounds+3 {
-		failed := map[int64]struct{}{1: {}}
-		if !r.next(c, failed, lastErr, nil) {
-			break
+	synctest.Test(t, func(t *testing.T) {
+		c, cancel := newPoolRecoveryTestContext(t)
+		defer cancel()
+		r, _ := newBudgetRecovery(time.Minute)
+		overload := &service.UpstreamFailoverError{StatusCode: http.StatusServiceUnavailable, RequestScopedTransient: true, SameAccountRetryDelay: 500 * time.Millisecond}
+		for round := 1; round <= 35; round++ {
+			failed := make(map[int64]struct{})
+			r.excludeAccount(failed, 1, overload)
+			require.True(t, r.next(c, failed, overload, nil), "round %d", round)
+			require.Empty(t, failed)
 		}
-		rounds++
-		clock.t = clock.t.Add(5 * time.Second)
-	}
-	require.Equal(t, maxOpenAIPoolRecoveryRounds+3, rounds, "預算內不受舊的 3 輪限制")
+	})
+}
+
+func TestOpenAISelectionRecovery_ReopensOnlyTransientFailures(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		c, cancel := newPoolRecoveryTestContext(t)
+		defer cancel()
+		r, _ := newBudgetRecovery(5 * time.Second)
+		failed := map[int64]struct{}{1: {}}
+		r.excludeAccount(failed, 2, &service.UpstreamFailoverError{StatusCode: http.StatusTooManyRequests})
+		overload := &service.UpstreamFailoverError{StatusCode: http.StatusServiceUnavailable}
+		r.excludeAccount(failed, 3, overload)
+		require.True(t, r.next(c, failed, overload, nil))
+		require.Equal(t, map[int64]struct{}{1: {}, 2: {}}, failed)
+	})
+}
+
+func TestOpenAISelectionRecovery_StreamingReplayFinishesPastDeadline(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		ctx, cancel := context.WithCancel(context.Background())
+		defer cancel()
+		rec := httptest.NewRecorder()
+		c, _ := gin.CreateTestContext(rec)
+		c.Request = httptest.NewRequest(http.MethodPost, "/v1/responses", nil).WithContext(ctx)
+		cfg := &config.Config{Gateway: config.GatewayConfig{OpenAIOverloadRecoveryBudgetSeconds: 1}}
+		recovery := newOpenAISelectionRecovery(cfg, time.Now())
+		overload := &service.UpstreamFailoverError{StatusCode: http.StatusServiceUnavailable}
+
+		result, err := recovery.forward(c, ctx, overload, func(attemptCtx context.Context) (*service.OpenAIForwardResult, error) {
+			_, err := c.Writer.WriteString("data: first chunk\n\n")
+			require.NoError(t, err)
+			select {
+			case <-attemptCtx.Done():
+				return nil, attemptCtx.Err()
+			case <-time.After(2 * time.Second):
+			}
+			_, err = c.Writer.WriteString("data: final chunk\n\n")
+			return &service.OpenAIForwardResult{}, err
+		})
+
+		require.NoError(t, err)
+		require.NotNil(t, result)
+		require.Equal(t, "data: first chunk\n\ndata: final chunk\n\n", rec.Body.String())
+	})
 }
 
 func TestOpenAISelectionRecovery_StopsWhenBudgetExhausted(t *testing.T) {
@@ -144,9 +187,11 @@ func TestOpenAISelectionRecovery_StopsWhenBudgetExhausted(t *testing.T) {
 	r, clock := newBudgetRecovery(10 * time.Second)
 	lastErr := &service.UpstreamFailoverError{StatusCode: http.StatusBadGateway, SameAccountRetryDelay: time.Millisecond}
 
-	require.True(t, r.next(c, map[int64]struct{}{1: {}}, lastErr, nil))
+	failed := make(map[int64]struct{})
+	r.excludeAccount(failed, 1, lastErr)
+	require.True(t, r.next(c, failed, lastErr, nil))
 	clock.t = clock.t.Add(11 * time.Second)
-	failed := map[int64]struct{}{1: {}}
+	r.excludeAccount(failed, 1, lastErr)
 	require.False(t, r.next(c, failed, lastErr, nil), "預算用完才把錯誤交給使用者")
 	require.Len(t, failed, 1)
 }
@@ -179,11 +224,10 @@ func TestOpenAISelectionRecovery_ExtendSwitchesWithinBudget(t *testing.T) {
 	clock.t = clock.t.Add(31 * time.Second)
 	require.False(t, r.extendSwitches(c, overload, nil))
 
-	capped, _ := newBudgetRecovery(time.Hour)
-	for i := 0; i < maxOpenAISwitchExtensions; i++ {
-		require.True(t, capped.extendSwitches(c, overload, nil))
+	repeated, _ := newBudgetRecovery(time.Minute)
+	for range 25 {
+		require.True(t, repeated.extendSwitches(c, overload, nil))
 	}
-	require.False(t, capped.extendSwitches(c, overload, nil), "延長次數有硬上限")
 }
 
 func TestOpenAISelectionRecovery_ExtendSwitchesStopsWhenClientGone(t *testing.T) {
@@ -194,18 +238,20 @@ func TestOpenAISelectionRecovery_ExtendSwitchesStopsWhenClientGone(t *testing.T)
 }
 
 func TestOpenAIPoolRecoveryBudgetDelay(t *testing.T) {
-	require.Equal(t, 6*time.Second, openAIPoolRecoveryBudgetDelay(&service.UpstreamFailoverError{UpstreamRetryAfter: 6 * time.Second}, 1, time.Minute))
-	require.Equal(t, maxOpenAIPoolRecoveryDelay, openAIPoolRecoveryBudgetDelay(&service.UpstreamFailoverError{UpstreamRetryAfter: time.Minute}, 1, time.Minute))
-	require.Equal(t, 3*time.Second, openAIPoolRecoveryBudgetDelay(&service.UpstreamFailoverError{UpstreamRetryAfter: time.Minute}, 1, 3*time.Second), "不超過剩餘預算")
-	require.Equal(t, time.Second, openAIPoolRecoveryBudgetDelay(&service.UpstreamFailoverError{SameAccountRetryDelay: time.Second}, 1, time.Minute))
-	require.Equal(t, 2*openAIPoolRecoveryBaseDelay, openAIPoolRecoveryBudgetDelay(nil, 2, time.Minute))
+	require.Equal(t, 6*time.Second, openAIPoolRecoveryBudgetDelay(&service.UpstreamFailoverError{UpstreamRetryAfter: 6 * time.Second}, 1))
+	require.Equal(t, 15*time.Second, openAIPoolRecoveryBudgetDelay(&service.UpstreamFailoverError{UpstreamRetryAfter: time.Minute}, 1))
+	require.Equal(t, time.Second, openAIPoolRecoveryBudgetDelay(&service.UpstreamFailoverError{SameAccountRetryDelay: time.Second}, 1))
+	require.Equal(t, 500*time.Millisecond, openAIPoolRecoveryBudgetDelay(&service.UpstreamFailoverError{UpstreamRetryAfter: time.Millisecond}, 1))
+	require.Equal(t, 4*time.Second, openAIPoolRecoveryBudgetDelay(nil, 2))
 }
 
 func TestOpenAIUserSlotWaitTimeoutCoversRecoveryBudget(t *testing.T) {
 	require.Equal(t, maxConcurrencyWait, (&OpenAIGatewayHandler{}).openAIUserSlotWaitTimeout())
 	cfg := &config.Config{}
 	cfg.Gateway.OpenAIOverloadRecoveryBudgetSeconds = 60
-	require.Equal(t, maxConcurrencyWait+60*time.Second, (&OpenAIGatewayHandler{cfg: cfg}).openAIUserSlotWaitTimeout())
-	r := newOpenAISelectionRecovery(cfg)
-	require.Equal(t, 60*time.Second, r.budget)
+	require.Equal(t, 60*time.Second, (&OpenAIGatewayHandler{cfg: cfg}).openAIUserSlotWaitTimeout())
+	cfg.Gateway.OpenAIOverloadRecoveryBudgetSeconds = 600
+	startedAt := time.Now().Add(-20 * time.Second)
+	r := newOpenAISelectionRecovery(cfg, startedAt)
+	require.Equal(t, startedAt.Add(120*time.Second), r.deadline)
 }

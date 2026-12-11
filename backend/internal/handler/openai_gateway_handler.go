@@ -712,7 +712,7 @@ func (h *OpenAIGatewayHandler) Responses(c *gin.Context) {
 	var lastFailoverErr *service.UpstreamFailoverError
 	var oauth429FailoverState service.OpenAIOAuth429FailoverState
 	var passthroughFailoverState openAIPassthroughFailoverState
-	selectionRecovery := newOpenAISelectionRecovery(h.cfg)
+	selectionRecovery := newOpenAISelectionRecovery(h.cfg, requestStart)
 
 	// 生图意图的 /v1/responses 请求必须调度到确实支持 Responses API 的账号，否则
 	// 会在 forward 阶段被静默降级为无法生图的 Chat Completions 直转（#4417）。
@@ -760,10 +760,15 @@ func (h *OpenAIGatewayHandler) Responses(c *gin.Context) {
 		if !openAIRequestAllowsFailoverReplay(c) {
 			return
 		}
+		if !selectionRecovery.retryFits(lastFailoverErr, 0) {
+			h.handleFailoverExhausted(c, lastFailoverErr, streamStarted)
+			return
+		}
 		// Select account supporting the requested model
 		reqLog.Debug("openai.account_selecting", zap.Int("excluded_account_count", len(failedAccountIDs)))
+		candidateCtx, finishSelection := selectionRecovery.selectionContext(selectionCtx, lastFailoverErr)
 		selection, scheduleDecision, err := h.gatewayService.SelectAccountWithSchedulerForCapability(
-			selectionCtx,
+			candidateCtx,
 			apiKey.GroupID,
 			previousResponseID,
 			sessionHash,
@@ -776,6 +781,14 @@ func (h *OpenAIGatewayHandler) Responses(c *gin.Context) {
 			!imageIntent,
 			requestPlatform,
 		)
+		finishSelection()
+		if !selectionRecovery.retryFits(lastFailoverErr, 0) {
+			if release := selectionReleaseFunc(selection); release != nil {
+				release()
+			}
+			h.handleFailoverExhausted(c, lastFailoverErr, streamStarted)
+			return
+		}
 		if err != nil {
 			if failoverClientGone(c) {
 				reqLog.Info("openai.account_select_aborted_client_disconnected", zap.Error(err))
@@ -954,6 +967,7 @@ func (h *OpenAIGatewayHandler) Responses(c *gin.Context) {
 			}
 		}
 
+		selectionRecovery.limitAccountWait(selection, lastFailoverErr)
 		accountReleaseFunc, slotResult := h.acquireResponsesAccountSlot(c, apiKey.GroupID, sessionHash, selection, reqStream, &streamStarted, reqLog)
 		if slotResult == openAISlotAcquireProfitVetoed {
 			// 利润终检否决：排除该账号重新选号，全池耗尽由下一轮选号报错；
@@ -996,7 +1010,9 @@ func (h *OpenAIGatewayHandler) Responses(c *gin.Context) {
 			if isPoolAttempt {
 				forwardCtx = attemptPolicy.AttemptCtx
 			}
-			return h.gatewayService.Forward(forwardCtx, c, account, attemptBody)
+			return selectionRecovery.forward(c, forwardCtx, lastFailoverErr, func(ctx context.Context) (*service.OpenAIForwardResult, error) {
+				return h.gatewayService.Forward(ctx, c, account, attemptBody)
+			})
 		}()
 		if h.handleForwardRequestBodyMemoryOverload(c, err, streamStarted) {
 			return
@@ -1120,12 +1136,18 @@ func (h *OpenAIGatewayHandler) Responses(c *gin.Context) {
 						h.handleFailoverExhausted(c, failoverErr, streamStarted)
 						return
 					}
+					lastFailoverErr = failoverErr
+					if !selectionRecovery.retryFits(failoverErr, 0) {
+						h.handleFailoverExhausted(c, failoverErr, streamStarted)
+						return
+					}
 					// 池模式：同账号重试
 					if failoverErr.RetryableOnSameAccount {
 						retryLimit := effectiveSameAccountRetryLimit(failoverErr, account)
-						if sameAccountRetryAllowed(failoverErr, sameAccountRetryCount[account.ID], retryLimit) {
+						retryDelay := sameAccountRetryDelayFor(failoverErr, sameAccountRetryCount[account.ID]+1)
+						if sameAccountRetryAllowed(failoverErr, sameAccountRetryCount[account.ID], retryLimit) &&
+							selectionRecovery.retryFits(failoverErr, retryDelay) {
 							sameAccountRetryCount[account.ID]++
-							retryDelay := sameAccountRetryDelayFor(failoverErr, sameAccountRetryCount[account.ID])
 							retryFields := appendUpstreamRetryAfterField([]zap.Field{
 								zap.Int64("account_id", account.ID),
 								zap.Int("upstream_status", failoverErr.StatusCode),
@@ -1144,15 +1166,10 @@ func (h *OpenAIGatewayHandler) Responses(c *gin.Context) {
 						}
 					}
 					h.gatewayService.RecordOpenAIAccountSwitch()
-					failedAccountIDs[account.ID] = struct{}{}
-					lastFailoverErr = failoverErr
-					if switchCount >= maxAccountSwitches {
-						if !selectionRecovery.extendSwitches(c, failoverErr, reqLog) {
-							h.handleFailoverExhausted(c, failoverErr, streamStarted)
-							return
-						}
-						// 過載恢復預算內：允許繼續換到尚未嘗試的帳號。
-						switchCount = 0
+					selectionRecovery.excludeAccount(failedAccountIDs, account.ID, failoverErr)
+					if switchCount >= maxAccountSwitches && !selectionRecovery.extendSwitches(c, failoverErr, reqLog) {
+						h.handleFailoverExhausted(c, failoverErr, streamStarted)
+						return
 					}
 					switchCount++
 					if h.gatewayService.ShouldStopOpenAIOAuth429Failover(account, failoverErr.StatusCode, switchCount, &oauth429FailoverState) {
@@ -1509,7 +1526,7 @@ func (h *OpenAIGatewayHandler) Messages(c *gin.Context) {
 	}
 
 	maxAccountSwitches := h.maxAccountSwitches
-	selectionRecovery := newOpenAISelectionRecovery(h.cfg)
+	selectionRecovery := newOpenAISelectionRecovery(h.cfg, requestStart)
 	switchCount := 0
 	profitVetoCount := 0
 	failedAccountIDs := make(map[int64]struct{})
@@ -1538,8 +1555,13 @@ func (h *OpenAIGatewayHandler) Messages(c *gin.Context) {
 			currentRoutingModel = effectiveMappedModel
 		}
 		reqLog.Debug("openai_messages.account_selecting", zap.Int("excluded_account_count", len(failedAccountIDs)))
+		if !selectionRecovery.retryFits(lastFailoverErr, 0) {
+			h.handleAnthropicFailoverExhausted(c, lastFailoverErr, streamStarted)
+			return
+		}
+		candidateCtx, finishSelection := selectionRecovery.selectionContext(selectionCtx, lastFailoverErr)
 		selection, scheduleDecision, err := h.gatewayService.SelectAccountWithSchedulerForCapability(
-			selectionCtx,
+			candidateCtx,
 			apiKey.GroupID,
 			"", // no previous_response_id
 			sessionHash,
@@ -1552,6 +1574,14 @@ func (h *OpenAIGatewayHandler) Messages(c *gin.Context) {
 			true,
 			requestPlatform,
 		)
+		finishSelection()
+		if !selectionRecovery.retryFits(lastFailoverErr, 0) {
+			if release := selectionReleaseFunc(selection); release != nil {
+				release()
+			}
+			h.handleAnthropicFailoverExhausted(c, lastFailoverErr, streamStarted)
+			return
+		}
 		if err != nil {
 			if failoverClientGone(c) {
 				reqLog.Info("openai_messages.account_select_aborted_client_disconnected", zap.Error(err))
@@ -1637,6 +1667,7 @@ func (h *OpenAIGatewayHandler) Messages(c *gin.Context) {
 			}
 		}
 
+		selectionRecovery.limitAccountWait(selection, lastFailoverErr)
 		accountReleaseFunc, slotResult := h.acquireResponsesAccountSlot(c, apiKey.GroupID, sessionHash, selection, reqStream, &streamStarted, reqLog)
 		if slotResult == openAISlotAcquireProfitVetoed {
 			// 利润终检否决：排除该账号重新选号，全池耗尽由下一轮选号报错；
@@ -1671,7 +1702,9 @@ func (h *OpenAIGatewayHandler) Messages(c *gin.Context) {
 			if isPoolAttemptMsg {
 				forwardCtx = attemptPolicyMsg.AttemptCtx
 			}
-			return h.gatewayService.ForwardAsAnthropic(forwardCtx, c, account, forwardBody, promptCacheKey, defaultMappedModel)
+			return selectionRecovery.forward(c, forwardCtx, lastFailoverErr, func(ctx context.Context) (*service.OpenAIForwardResult, error) {
+				return h.gatewayService.ForwardAsAnthropic(ctx, c, account, forwardBody, promptCacheKey, defaultMappedModel)
+			})
 		}()
 		var cyberBlockBodyMsg []byte
 		if service.GetOpsCyberPolicy(c) != nil {
@@ -1774,12 +1807,18 @@ func (h *OpenAIGatewayHandler) Messages(c *gin.Context) {
 						h.handleAnthropicFailoverExhausted(c, failoverErr, streamStarted)
 						return
 					}
+					lastFailoverErr = failoverErr
+					if !selectionRecovery.retryFits(failoverErr, 0) {
+						h.handleAnthropicFailoverExhausted(c, failoverErr, streamStarted)
+						return
+					}
 					// 池模式：同账号重试
 					if failoverErr.RetryableOnSameAccount {
 						retryLimit := effectiveSameAccountRetryLimit(failoverErr, account)
-						if sameAccountRetryAllowed(failoverErr, sameAccountRetryCount[account.ID], retryLimit) {
+						retryDelay := sameAccountRetryDelayFor(failoverErr, sameAccountRetryCount[account.ID]+1)
+						if sameAccountRetryAllowed(failoverErr, sameAccountRetryCount[account.ID], retryLimit) &&
+							selectionRecovery.retryFits(failoverErr, retryDelay) {
 							sameAccountRetryCount[account.ID]++
-							retryDelay := sameAccountRetryDelayFor(failoverErr, sameAccountRetryCount[account.ID])
 							retryFields := appendUpstreamRetryAfterField([]zap.Field{
 								zap.Int64("account_id", account.ID),
 								zap.Int("upstream_status", failoverErr.StatusCode),
@@ -1798,15 +1837,10 @@ func (h *OpenAIGatewayHandler) Messages(c *gin.Context) {
 						}
 					}
 					h.gatewayService.RecordOpenAIAccountSwitch()
-					failedAccountIDs[account.ID] = struct{}{}
-					lastFailoverErr = failoverErr
-					if switchCount >= maxAccountSwitches {
-						if !selectionRecovery.extendSwitches(c, failoverErr, reqLog) {
-							h.handleAnthropicFailoverExhausted(c, failoverErr, streamStarted)
-							return
-						}
-						// 過載恢復預算內：允許繼續換到尚未嘗試的帳號。
-						switchCount = 0
+					selectionRecovery.excludeAccount(failedAccountIDs, account.ID, failoverErr)
+					if switchCount >= maxAccountSwitches && !selectionRecovery.extendSwitches(c, failoverErr, reqLog) {
+						h.handleAnthropicFailoverExhausted(c, failoverErr, streamStarted)
+						return
 					}
 					switchCount++
 					if h.gatewayService.ShouldStopOpenAIOAuth429Failover(account, failoverErr.StatusCode, switchCount, &oauth429FailoverState) {
@@ -2611,15 +2645,12 @@ func (h *OpenAIGatewayHandler) acquireResponsesUserSlot(
 	return wrapReleaseOnDone(ctx, userReleaseFunc), true
 }
 
-// openAIUserSlotWaitTimeout 是使用者併發已滿時的排隊等待上限。
-// 前面的請求可能正在內部吸收上游過載（最多 openai_overload_recovery_budget_seconds），
-// 排隊時間需涵蓋該預算，避免後到的請求比過載恢復更早逾時而收到錯誤。
+// Allow a queued request to wait through the preceding request's recovery.
 func (h *OpenAIGatewayHandler) openAIUserSlotWaitTimeout() time.Duration {
-	timeout := maxConcurrencyWait
-	if h != nil && h.cfg != nil && h.cfg.Gateway.OpenAIOverloadRecoveryBudgetSeconds > 0 {
-		timeout += time.Duration(h.cfg.Gateway.OpenAIOverloadRecoveryBudgetSeconds) * time.Second
+	if h == nil {
+		return maxConcurrencyWait
 	}
-	return timeout
+	return max(maxConcurrencyWait, openAIOverloadRecoveryBudget(h.cfg))
 }
 
 // openAISlotAcquireResult 是账号槽位获取的三态结果。

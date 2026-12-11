@@ -8,7 +8,10 @@ import (
 	"io"
 	"net/http"
 	"testing"
+	"testing/synctest"
+	"time"
 
+	"github.com/Wei-Shaw/sub2api/internal/service"
 	"github.com/gin-gonic/gin"
 	"github.com/stretchr/testify/require"
 	"github.com/tidwall/gjson"
@@ -100,13 +103,38 @@ func TestOpenAIGatewayHandlerResponses_AllAccountsLongOverloadRecoversWithinBudg
 		astra200(),
 	)
 	handler := newOpenAIResponsesFailoverTestHandler(t, upstream)
-	handler.cfg.Gateway.OpenAIOverloadRecoveryBudgetSeconds = 2
-	c, rec := newAstraProFailoverContext(t, astraProRequestBody)
-	handler.Responses(c)
-	_, accountIDs, _ := upstream.snapshot()
-	require.Len(t, accountIDs, 3, "兩個帳號都過載後，預算內整池重試第三次")
-	require.Equal(t, http.StatusOK, rec.Code)
-	require.Equal(t, "completed", gjson.GetBytes(rec.Body.Bytes(), "status").String())
+	handler.cfg.Gateway.OpenAIOverloadRecoveryBudgetSeconds = 20
+	synctest.Test(t, func(t *testing.T) {
+		c, rec := newAstraProFailoverContext(t, astraProRequestBody)
+		handler.Responses(c)
+		_, accountIDs, _ := upstream.snapshot()
+		require.Len(t, accountIDs, 3, "兩個帳號都過載後，預算內整池重試第三次")
+		require.Equal(t, http.StatusOK, rec.Code)
+		require.Equal(t, "completed", gjson.GetBytes(rec.Body.Bytes(), "status").String())
+	})
+}
+
+func TestOpenAIGatewayHandlerResponses_RecoversAfterManyOverloads(t *testing.T) {
+	gin.SetMode(gin.TestMode)
+
+	answers := make([]*http.Response, 0, 81)
+	for range 80 {
+		answers = append(answers, capacityShedHTTPOverloadResponse("500"))
+	}
+	upstream := newAstraProCapturedUpstream(append(answers, astra200())...)
+	handler := newOpenAIResponsesFailoverTestHandler(t, upstream)
+	handler.cfg.Gateway.OpenAIOverloadRecoveryBudgetSeconds = 120
+	handler.maxAccountSwitches = 1
+	synctest.Test(t, func(t *testing.T) {
+		c, rec := newAstraProFailoverContext(t, astraProRequestBody)
+
+		handler.Responses(c)
+
+		_, accountIDs, _ := upstream.snapshot()
+		require.Equal(t, http.StatusOK, rec.Code)
+		require.Len(t, accountIDs, 81)
+		require.Equal(t, "completed", gjson.GetBytes(rec.Body.Bytes(), "status").String())
+	})
 }
 
 // 預算用完仍無法恢復時才回錯誤。
@@ -122,6 +150,74 @@ func TestOpenAIGatewayHandlerResponses_AllAccountsLongOverloadBudgetExhausted(t 
 	c, rec := newAstraProFailoverContext(t, astraProRequestBody)
 	handler.Responses(c)
 	_, accountIDs, _ := upstream.snapshot()
-	require.GreaterOrEqual(t, len(accountIDs), 3, "預算內至少整池重試一次")
+	require.Equal(t, []int64{1, 2}, accountIDs, "剩餘時間不足以等待時不再發送上游請求")
 	require.Equal(t, http.StatusServiceUnavailable, rec.Code)
+	require.Contains(t, gjson.GetBytes(rec.Body.Bytes(), "error.message").String(), "servers are currently overloaded")
+}
+
+func TestOpenAIGatewayHandlerResponses_OverloadDoesNotRestartRequestBudget(t *testing.T) {
+	gin.SetMode(gin.TestMode)
+
+	upstream := &preludeDelayUpstream{
+		astraProCapturedUpstream: newAstraProCapturedUpstream(capacityShedHTTPOverloadResponse("500"), astra200()),
+		delay:                    time.Second,
+	}
+	handler := newOpenAIResponsesFailoverTestHandler(t, upstream)
+	handler.cfg.Gateway.OpenAIOverloadRecoveryBudgetSeconds = 1
+	synctest.Test(t, func(t *testing.T) {
+		c, rec := newAstraProFailoverContext(t, astraProRequestBody)
+
+		handler.Responses(c)
+
+		_, accountIDs, _ := upstream.snapshot()
+		require.Equal(t, []int64{1}, accountIDs)
+		require.Equal(t, http.StatusServiceUnavailable, rec.Code)
+	})
+}
+
+func TestOpenAIGatewayHandlerResponses_OverloadDeadlineCancelsPendingReplay(t *testing.T) {
+	gin.SetMode(gin.TestMode)
+
+	upstream := &stalledOverloadReplayUpstream{}
+	handler := newOpenAIResponsesFailoverTestHandler(t, upstream)
+	handler.cfg.Gateway.OpenAIOverloadRecoveryBudgetSeconds = 1
+	synctest.Test(t, func(t *testing.T) {
+		c, rec := newAstraProFailoverContext(t, astraProRequestBody)
+		startedAt := time.Now()
+
+		handler.Responses(c)
+
+		require.Equal(t, 2, upstream.calls)
+		require.Equal(t, time.Second, time.Since(startedAt))
+		require.Equal(t, http.StatusServiceUnavailable, rec.Code)
+		require.Contains(t, gjson.GetBytes(rec.Body.Bytes(), "error.message").String(), "servers are currently overloaded")
+	})
+}
+
+type stalledOverloadReplayUpstream struct {
+	service.HTTPUpstream
+	calls int
+}
+
+func (u *stalledOverloadReplayUpstream) Do(req *http.Request, _ string, _ int64, _ int) (*http.Response, error) {
+	u.calls++
+	if u.calls == 1 {
+		return capacityShedHTTPOverloadResponse("500"), nil
+	}
+	select {
+	case <-req.Context().Done():
+		return nil, req.Context().Err()
+	case <-time.After(3 * time.Second):
+		return astra200(), nil
+	}
+}
+
+type preludeDelayUpstream struct {
+	*astraProCapturedUpstream
+	delay time.Duration
+}
+
+func (u *preludeDelayUpstream) Do(req *http.Request, proxyURL string, accountID int64, concurrency int) (*http.Response, error) {
+	time.Sleep(u.delay)
+	return u.astraProCapturedUpstream.Do(req, proxyURL, accountID, concurrency)
 }

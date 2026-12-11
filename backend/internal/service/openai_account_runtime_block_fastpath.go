@@ -104,24 +104,6 @@ func (s *OpenAIGatewayService) handleOpenAIAccountUpstreamError(ctx context.Cont
 	// Capacity shedding describes this request, not account health. Keep the
 	// account schedulable while the request-local retry budget handles recovery.
 	if account != nil && account.Platform == PlatformOpenAI && isOpenAIRequestScopedCapacityShed("", responseBody) {
-		// Capacity shedding is request scoped, but repeated failures for the same
-		// account/model should temporarily lower that pair's scheduling priority.
-		// Keep OAuth accounts in this model-level cooldown too; the production pool
-		// is predominantly OAuth and otherwise the same failing account is selected
-		// again immediately after a failover.
-		if s != nil && len(canonicalModel) > 0 && (account.Type == AccountTypeAPIKey || account.IsOpenAIOAuthLike()) {
-			decision := s.recordOpenAIAccountModelTransientFailure(account, canonicalModel[0], time.Now())
-			if decision.FailureStreak > 0 {
-				slog.Warn("openai_model_transient_state",
-					"account_id", account.ID,
-					"model", openAIAccountModelTransientModel(canonicalModel[0]),
-					"failure_streak", decision.FailureStreak,
-					"cooldown_ms", decision.Cooldown.Milliseconds(),
-					"block_scope", "account_model",
-					"capacity_shed", true,
-				)
-			}
-		}
 		// An explicit model-scoped rule overrides the default retry policy without
 		// turning a request-level overload into an account-wide health failure.
 		model := firstRequestedModel(canonicalModel)
