@@ -305,3 +305,28 @@ func TestDynamic5hPublicPoolSummarySevenDayExhaustedBlocksFiveHour(t *testing.T)
 	recovered := dynamic5hPublicPoolSummaryFor([]Account{account(0, 100, 3*time.Hour, -time.Minute)}, now)
 	require.InDelta(t, 0.0, *recovered.fiveHour.used, 1e-9)
 }
+
+func TestDynamic5hPublicPoolSummaryResetCreditCardList(t *testing.T) {
+	now := time.Date(2026, 12, 11, 8, 0, 0, 0, time.UTC)
+	acc := func(snapshot map[string]any) Account {
+		return Account{Platform: PlatformOpenAI, Type: AccountTypeOAuth, Status: StatusActive, Schedulable: true,
+			Name: "private-name", Extra: map[string]any{"codex_reset_credit_snapshot": snapshot}}
+	}
+	summary := dynamic5hPublicPoolSummaryFor([]Account{
+		acc(map[string]any{"available_count": 2, "credits": []any{
+			map[string]any{"expires_at": now.Add(15 * 24 * time.Hour).Format(time.RFC3339)},
+			map[string]any{"expires_at": now.Add(20 * time.Hour).Format(time.RFC3339)},
+		}}),
+		acc(map[string]any{"available_count": 1}), // 只有張數、無明細
+		acc(map[string]any{"available_count": 1, "credits": []any{
+			map[string]any{"expires_at": now.Add(-time.Hour).Format(time.RFC3339)}, // 過期
+		}}),
+	}, now)
+	cards := summary.resetCredits.cards
+	require.Len(t, cards, 3)
+	require.Equal(t, now.Add(20*time.Hour), *cards[0].ExpiresAt, "依到期時間排序")
+	require.Equal(t, now.Add(15*24*time.Hour), *cards[1].ExpiresAt)
+	require.Nil(t, cards[2].ExpiresAt, "沒有明細的卡排最後")
+	require.Equal(t, 3, summary.resetCredits.count)
+	require.Equal(t, 3, summary.resetCredits.accounts)
+}

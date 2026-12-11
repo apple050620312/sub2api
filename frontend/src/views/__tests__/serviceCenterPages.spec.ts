@@ -93,7 +93,7 @@ describe('dedicated Dynamic 5h pages', () => {
       usage_percent: 20, remaining_percent: 80,
       pool: {
         five_hour_used_percent: 40, five_hour_sample_count: 2,
-        seven_day_sample_count: 0, stale: false, usable_account_count: 3, reset_credit_count: 4, reset_credit_account_count: 2,
+        seven_day_sample_count: 0, stale: false, usable_account_count: 3, reset_credit_count: 3, reset_credit_account_count: 2, reset_credits: [{ expires_at: new Date(Date.now() + 20 * 3600000).toISOString() }, { expires_at: new Date(Date.now() + 15 * 86400000).toISOString() }, {}],
         five_hour_recovery: [{ at: new Date(Date.now() + 90 * 60000).toISOString(), available_percent: 85, gained_percent: 25, accounts: 1 }],
         evaluated_at: '2026-10-20T00:00:00Z',
         accounts: [
@@ -124,7 +124,13 @@ describe('dedicated Dynamic 5h pages', () => {
     expect(poolPanel.text()).not.toMatch(/\b(5h|7d)\b/)
     const credits = poolPanel.find('[data-testid="pool-reset-credits"]')
     expect(credits.text()).toContain('剩余重置卡')
-    expect(credits.text()).toContain('4 张')
+    expect(credits.text()).toContain('3 张')
+    const cardItems = credits.findAll('[data-testid="pool-reset-credit-list"] li')
+    expect(cardItems).toHaveLength(3)
+    expect(cardItems[0]!.text()).toContain('第 1 张')
+    expect(cardItems[0]!.classes()).toContain('bg-amber-50')
+    expect(cardItems[1]!.classes()).not.toContain('bg-amber-50')
+    expect(cardItems[2]!.text()).toContain('到期时间未知')
     expect(credits.text()).toContain('2 个账号有重置卡数据')
     // 個別帳號不再顯示：沒有帳號表格、帳號名稱與帳號狀態
     expect(poolPanel.find('table').exists()).toBe(false)

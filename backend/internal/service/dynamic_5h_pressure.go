@@ -89,9 +89,17 @@ type Dynamic5hPublicPool struct {
 	ResetCreditCount        int        `json:"reset_credit_count"`
 	ResetCreditAccountCount int        `json:"reset_credit_account_count"`
 	ResetCreditNextExpireAt *time.Time `json:"reset_credit_next_expire_at,omitempty"`
-	Stale                   bool       `json:"stale"`
-	EvaluatedAt             time.Time  `json:"evaluated_at"`
-	NextResetAt             *time.Time `json:"next_reset_at,omitempty"`
+	// ResetCredits 列出每張剩餘重置卡（依到期時間排序，不含帳號資訊）。
+	// 上游只回報張數、沒有逐張明細的卡片，ExpiresAt 為空並排在最後。
+	ResetCredits []Dynamic5hPublicResetCredit `json:"reset_credits,omitempty"`
+	Stale        bool                         `json:"stale"`
+	EvaluatedAt  time.Time                    `json:"evaluated_at"`
+	NextResetAt  *time.Time                   `json:"next_reset_at,omitempty"`
+}
+
+// Dynamic5hPublicResetCredit 是一張剩餘重置卡。
+type Dynamic5hPublicResetCredit struct {
+	ExpiresAt *time.Time `json:"expires_at,omitempty"`
 }
 
 // Dynamic5hRecoveryStep 是號池可用量在某個時間點因帳號窗口重置而回升後的狀態。
@@ -615,6 +623,7 @@ func (s *Dynamic5hPressureService) PublicUserStatus(ctx context.Context, userID 
 		result.Pool.ResetCreditCount = summary.resetCredits.count
 		result.Pool.ResetCreditAccountCount = summary.resetCredits.accounts
 		result.Pool.ResetCreditNextExpireAt = summary.resetCredits.nextExpireAt
+		result.Pool.ResetCredits = summary.resetCredits.cards
 		// 一般使用者的號池總覽只顯示整體用量與恢復預測，不回傳個別帳號
 		// （名稱、狀態、窗口數據）；Accounts 保持空陣列以相容舊前端。
 	}
@@ -641,50 +650,46 @@ type dynamic5hPublicResetCredits struct {
 	count        int
 	accounts     int
 	nextExpireAt *time.Time
+	cards        []Dynamic5hPublicResetCredit
 }
 
-// dynamic5hPublicAccountResetCredits 讀取帳號快取的重置卡快照（codex_reset_credit_snapshot）。
-// 有逐張到期時間時只計未過期的卡；否則使用上游回報的 available_count。
-func dynamic5hPublicAccountResetCredits(a *Account, now time.Time) (count int, nextExpire *time.Time, ok bool) {
+// dynamic5hPublicAccountResetCreditCards 回傳帳號未過期的每張重置卡。
+func dynamic5hPublicAccountResetCreditCards(a *Account, now time.Time) (cards []Dynamic5hPublicResetCredit, ok bool) {
 	if a == nil || a.Extra == nil {
-		return 0, nil, false
+		return nil, false
 	}
 	raw, exists := a.Extra[openaiQuotaResetCreditsKey]
 	if !exists || raw == nil {
-		return 0, nil, false
+		return nil, false
 	}
 	encoded, err := json.Marshal(raw)
 	if err != nil {
-		return 0, nil, false
+		return nil, false
 	}
 	var snapshot OpenAIRateLimitResetCredits
 	if err := json.Unmarshal(encoded, &snapshot); err != nil {
-		return 0, nil, false
+		return nil, false
 	}
 	if len(snapshot.Credits) == 0 {
-		return max(0, snapshot.AvailableCount), nil, true
+		for i := 0; i < snapshot.AvailableCount; i++ {
+			cards = append(cards, Dynamic5hPublicResetCredit{})
+		}
+		return cards, true
 	}
 	for _, credit := range snapshot.Credits {
 		expires := strings.TrimSpace(credit.ExpiresAt)
-		if expires == "" {
-			count++
-			continue
-		}
 		at, err := time.Parse(time.RFC3339, expires)
-		if err != nil {
-			count++
+		if expires == "" || err != nil {
+			cards = append(cards, Dynamic5hPublicResetCredit{})
 			continue
 		}
 		if !at.After(now) {
 			continue
 		}
-		count++
-		if nextExpire == nil || at.Before(*nextExpire) {
-			value := at
-			nextExpire = &value
-		}
+		value := at
+		cards = append(cards, Dynamic5hPublicResetCredit{ExpiresAt: &value})
 	}
-	return count, nextExpire, true
+	return cards, true
 }
 
 type dynamic5hPublicWindowSample struct {
@@ -752,11 +757,14 @@ func dynamic5hPublicPoolSummaryFor(accounts []Account, now time.Time) dynamic5hP
 		}
 		summary.usable++
 		if !account.IsShadow() {
-			if count, nextExpire, ok := dynamic5hPublicAccountResetCredits(account, now); ok {
-				summary.resetCredits.count += count
+			if cards, ok := dynamic5hPublicAccountResetCreditCards(account, now); ok {
+				summary.resetCredits.count += len(cards)
 				summary.resetCredits.accounts++
-				if nextExpire != nil && (summary.resetCredits.nextExpireAt == nil || nextExpire.Before(*summary.resetCredits.nextExpireAt)) {
-					summary.resetCredits.nextExpireAt = nextExpire
+				summary.resetCredits.cards = append(summary.resetCredits.cards, cards...)
+				for _, card := range cards {
+					if card.ExpiresAt != nil && (summary.resetCredits.nextExpireAt == nil || card.ExpiresAt.Before(*summary.resetCredits.nextExpireAt)) {
+						summary.resetCredits.nextExpireAt = card.ExpiresAt
+					}
 				}
 			}
 		}
@@ -774,6 +782,17 @@ func dynamic5hPublicPoolSummaryFor(accounts []Account, now time.Time) dynamic5hP
 			fiveHour = append(fiveHour, sample)
 		}
 	}
+	sort.SliceStable(summary.resetCredits.cards, func(i, j int) bool {
+		a, b := summary.resetCredits.cards[i].ExpiresAt, summary.resetCredits.cards[j].ExpiresAt
+		switch {
+		case a == nil:
+			return false
+		case b == nil:
+			return true
+		default:
+			return a.Before(*b)
+		}
+	})
 	summary.fiveHour = dynamic5hSummarizePublicWindow(fiveHour)
 	summary.sevenDay = dynamic5hSummarizePublicWindow(sevenDay)
 	return summary

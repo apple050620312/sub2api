@@ -2120,6 +2120,7 @@ export interface Dynamic5hUserStatus {
     reset_credit_count?: number
     reset_credit_account_count?: number
     reset_credit_next_expire_at?: string
+    reset_credits?: Array<{ expires_at?: string }>
     stale: boolean
     evaluated_at: string
     next_reset_at?: string

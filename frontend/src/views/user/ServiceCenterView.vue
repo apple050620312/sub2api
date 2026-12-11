@@ -103,6 +103,21 @@
               </p>
             </div>
             <p class="text-3xl font-semibold text-gray-900 dark:text-white">{{ status.pool.reset_credit_count ?? 0 }} 张</p>
+            <ul v-if="status.pool.reset_credits?.length" data-testid="pool-reset-credit-list" class="mt-2 grid w-full gap-2 sm:grid-cols-2 xl:grid-cols-3">
+              <li
+                v-for="(card, index) in status.pool.reset_credits"
+                :key="index"
+                :class="resetCardSoon(card.expires_at) ? 'border-amber-300 bg-amber-50 dark:border-amber-700 dark:bg-amber-900/20' : 'border-gray-200 bg-white dark:border-dark-600 dark:bg-dark-800'"
+                class="flex items-center justify-between gap-3 rounded-md border px-3 py-2 text-sm"
+              >
+                <span class="text-gray-600 dark:text-gray-300">第 {{ index + 1 }} 张</span>
+                <span v-if="card.expires_at" class="text-right">
+                  <span class="font-medium">{{ formatTime(card.expires_at) }} 到期</span>
+                  <span :class="resetCardSoon(card.expires_at) ? 'text-amber-600 dark:text-amber-400' : 'text-gray-500'" class="ml-1 text-xs">（{{ recoveryIn(card.expires_at) }}后）</span>
+                </span>
+                <span v-else class="text-gray-500">到期时间未知</span>
+              </li>
+            </ul>
           </div>
           <p class="text-sm leading-6 text-gray-500">数据更新时间：{{ formatTime(status.pool.evaluated_at) }}<span v-if="status.pool.stale" class="ml-2 text-amber-600">{{ t('dynamic5h.stale') }}</span></p>
         </section>
@@ -151,6 +166,8 @@ const poolWindows = computed(() => {
     build('7 天', pool.seven_day_used_percent, pool.seven_day_sample_count, pool.seven_day_recovery),
   ]
 })
+// 48 小时内到期的重置卡以橘色提示。
+const resetCardSoon = (at?: string) => !!at && new Date(at).getTime() - Date.now() <= 48 * 3600 * 1000
 const recoveryIn = (at: string) => {
   const minutes = Math.max(1, Math.ceil((new Date(at).getTime() - Date.now()) / 60000))
   const days = Math.floor(minutes / 1440)
