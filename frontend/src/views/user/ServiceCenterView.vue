@@ -6,7 +6,7 @@
           <h1 class="text-2xl font-bold text-gray-900 dark:text-white">{{ t('serviceCenter.title') }}</h1>
           <p class="mt-1 text-sm text-gray-500 dark:text-gray-400">{{ t('serviceCenter.description') }}</p>
         </div>
-        <button class="btn btn-secondary inline-flex h-9 w-9 items-center justify-center" :disabled="loading" :title="t('dynamic5h.refresh')" @click="load">
+        <button v-if="tab !== 'ranking'" class="btn btn-secondary inline-flex h-9 w-9 items-center justify-center" :disabled="loading" :title="t('dynamic5h.refresh')" @click="load">
           <Icon name="refresh" size="sm" :class="{ 'animate-spin': loading }" />
         </button>
       </header>
@@ -14,6 +14,7 @@
         <button role="tab" :aria-selected="tab === 'setup'" :class="tab === 'setup' ? 'btn btn-primary' : 'btn btn-secondary'" @click="tab = 'setup'">{{ t('serviceCenter.setupTitle') }}</button>
         <button role="tab" :aria-selected="tab === 'usage'" :class="tab === 'usage' ? 'btn btn-primary' : 'btn btn-secondary'" @click="tab = 'usage'">{{ t('dynamic5h.title') }}</button>
         <button role="tab" :aria-selected="tab === 'pool'" :class="tab === 'pool' ? 'btn btn-primary' : 'btn btn-secondary'" @click="tab = 'pool'">号池总览</button>
+        <button role="tab" :aria-selected="tab === 'ranking'" :class="tab === 'ranking' ? 'btn btn-primary' : 'btn btn-secondary'" @click="tab = 'ranking'">使用額度排行</button>
       </div>
       <div v-show="tab === 'usage'" class="space-y-8" role="tabpanel">
       <div v-if="loading && !status" class="flex justify-center py-16"><LoadingSpinner /></div>
@@ -124,6 +125,7 @@
         <p v-else class="py-12 text-center text-sm text-gray-500">{{ loading ? '正在加载号池信息…' : '号池信息暂不可用，请刷新重试。' }}</p>
       </div>
       <div v-show="tab === 'setup'" role="tabpanel"><ServiceSetupPanel /></div>
+      <div v-if="tab === 'ranking'" role="tabpanel"><ServiceUsageRanking /></div>
     </div>
   </AppLayout>
 </template>
@@ -137,6 +139,7 @@ import UsageWindowBar from '@/components/service/UsageWindowBar.vue'
 import Icon from '@/components/icons/Icon.vue'
 import LoadingSpinner from '@/components/common/LoadingSpinner.vue'
 import ServiceSetupPanel from '@/components/service/ServiceSetupPanel.vue'
+import ServiceUsageRanking from '@/components/service/ServiceUsageRanking.vue'
 import { getDynamic5hPressure } from '@/api/serviceCenter'
 import { useAppStore } from '@/stores/app'
 import type { Dynamic5hRecoveryStep, Dynamic5hUserStatus } from '@/types'
@@ -144,7 +147,7 @@ import type { Dynamic5hRecoveryStep, Dynamic5hUserStatus } from '@/types'
 const { t } = useI18n()
 const app = useAppStore()
 const route = useRoute()
-const tab = ref<'setup' | 'usage' | 'pool'>(route.query.code || route.query.tab === 'setup' ? 'setup' : route.query.tab === 'pool' ? 'pool' : 'usage')
+const tab = ref<'setup' | 'usage' | 'pool' | 'ranking'>(route.query.code || route.query.tab === 'setup' ? 'setup' : route.query.tab === 'pool' ? 'pool' : route.query.tab === 'ranking' ? 'ranking' : 'usage')
 const money = (value = 0) => `$${value.toFixed(2)}`
 const status = ref<Dynamic5hUserStatus | null>(null)
 const loading = ref(false)

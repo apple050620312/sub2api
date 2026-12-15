@@ -56,6 +56,7 @@ func RegisterUserRoutes(
 			user.GET("/api-keys/:id/usage/daily", panelRateLimiter.Heavy(), h.Usage.GetMyAPIKeyDailyUsage)
 			user.GET("/platform-quotas", h.User.GetMyPlatformQuotas)
 			user.GET("/5h-pressure", h.User.GetDynamic5hPressure)
+			user.GET("/usage-ranking", panelRateLimiter.Heavy(), h.Usage.GetUserUsageRanking)
 
 			// 通知邮箱管理
 			notifyEmail := user.Group("/notify-email")

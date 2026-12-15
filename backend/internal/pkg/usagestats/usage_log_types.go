@@ -165,6 +165,13 @@ type UserSpendingRankingResponse struct {
 	TotalTokens     int64                     `json:"total_tokens"`
 }
 
+// UserUsageRankingItem contains only the information visible to other users.
+type UserUsageRankingItem struct {
+	Rank       int     `json:"rank"`
+	Username   string  `json:"username"`
+	ActualCost float64 `json:"actual_cost"`
+}
+
 // UserBreakdownItem represents per-user usage breakdown within a dimension (group, model, endpoint).
 type UserBreakdownItem struct {
 	UserID       int64   `json:"user_id"`

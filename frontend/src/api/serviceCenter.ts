@@ -75,6 +75,18 @@ export async function getDynamic5hPressure(): Promise<Dynamic5hUserStatus> {
   return data
 }
 
+export interface UserUsageRanking {
+  items: Array<{ rank: number; username: string; actual_cost: number }>
+  page: number
+  has_more: boolean
+  updated_at: string
+}
+
+export async function getUserUsageRanking(page = 1): Promise<UserUsageRanking> {
+  const { data } = await apiClient.get<UserUsageRanking>('/user/usage-ranking', { params: { page } })
+  return data
+}
+
 export async function getServiceCenterOverview(): Promise<ServiceCenterOverview> {
   const { data } = await apiClient.get<ServiceCenterOverview>('/user/onboarding')
   return data
