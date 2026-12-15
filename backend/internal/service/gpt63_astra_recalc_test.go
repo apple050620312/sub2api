@@ -73,6 +73,7 @@ func TestGPT63AstraRecalcBillingScope(t *testing.T) {
 	for _, tt := range []struct {
 		name, model, requested, upstream, source, response, want string
 		ambiguous                                                bool
+		channelChanged                                           bool
 	}{
 		{name: "plain", model: astra, want: astra},
 		{name: "dated spelling", model: "openai/GPT_6.3_ASTRA_2026_12_11", want: "openai/GPT_6.3_ASTRA_2026_12_11"},
@@ -85,11 +86,13 @@ func TestGPT63AstraRecalcBillingScope(t *testing.T) {
 		{name: "explicit requested non-Astra", model: astra, requested: "gpt-6.2-astra", upstream: astra, source: BillingModelSourceRequested},
 		{name: "channel mapping away from Astra", model: "gpt-6.2-astra", requested: astra, upstream: astra, source: BillingModelSourceChannelMapped},
 		{name: "possible response with same former rates", model: astra, response: "gpt-6.2-astra", source: BillingModelSourceResponse, ambiguous: true},
+		{name: "modified channel with indistinguishable models", model: astra, upstream: "gpt-6.2-astra", source: BillingModelSourceRequested, ambiguous: true, channelChanged: true},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
 			row := gpt63AstraUsage{
 				UsageLog:             UsageLog{Model: tt.model, RequestedModel: tt.requested, UpstreamModel: &tt.upstream, UpstreamResponseModel: &tt.response},
-				ChannelBillingSource: tt.source, Tokens: UsageTokens{InputTokens: 100, OutputTokens: 10},
+				ChannelBillingSource: tt.source, ChannelPolicyUncertain: tt.channelChanged, AccountPlatform: PlatformOpenAI,
+				Tokens: UsageTokens{InputTokens: 100, OutputTokens: 10},
 			}
 			row.OldCost = *row.previousDefaultCost(billing, false)
 			model, ambiguous := row.resolvedBillingModel(context.Background(), billing, resolver, nil)

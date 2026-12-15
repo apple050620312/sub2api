@@ -36,7 +36,7 @@ func gpt63RecalcTestDB(t *testing.T) *sql.DB {
 	_, err = db.Exec(`
 		CREATE TABLE settings (key text PRIMARY KEY, value text NOT NULL, updated_at timestamptz);
 		CREATE TABLE accounts (id bigint PRIMARY KEY, platform text NOT NULL);
-		CREATE TABLE channels (id bigint PRIMARY KEY, billing_model_source text);
+		CREATE TABLE channels (id bigint PRIMARY KEY, billing_model_source text, updated_at timestamptz NOT NULL);
 		CREATE TABLE usage_logs (
 			id bigint PRIMARY KEY, user_id bigint DEFAULT 1, account_id bigint DEFAULT 1,
 			model text NOT NULL, requested_model text, upstream_model text, upstream_response_model text,

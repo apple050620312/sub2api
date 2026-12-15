@@ -213,7 +213,8 @@ func loadGPT63UsageBatch(ctx context.Context, conn *sql.Conn, state gpt63RecalcS
 		       u.image_input_tokens, u.image_output_tokens, COALESCE((u.image_size_breakdown->>'image_cache_read_tokens')::int, 0),
 		       u.input_cost, u.output_cost, u.cache_creation_cost, u.cache_read_cost,
 		       u.image_input_cost, u.image_output_cost, u.total_cost, u.actual_cost,
-		       COALESCE(c.billing_model_source, ''), a.platform
+		       COALESCE(c.billing_model_source, ''),
+		       u.channel_id IS NOT NULL AND (c.id IS NULL OR c.updated_at > u.created_at), a.platform
 		FROM usage_logs u
 		JOIN accounts a ON a.id = u.account_id
 		LEFT JOIN channels c ON c.id = u.channel_id
@@ -242,7 +243,7 @@ func loadGPT63UsageBatch(ctx context.Context, conn *sql.Conn, state gpt63RecalcS
 			&tokens.ImageInputTokens, &tokens.ImageOutputTokens, &tokens.ImageCacheReadTokens,
 			&old.InputCost, &old.OutputCost, &old.CacheCreationCost, &old.CacheReadCost,
 			&old.ImageInputCost, &old.ImageOutputCost, &old.TotalCost, &old.ActualCost,
-			&row.ChannelBillingSource, &row.AccountPlatform,
+			&row.ChannelBillingSource, &row.ChannelPolicyUncertain, &row.AccountPlatform,
 		); err != nil {
 			return nil, 0, err
 		}

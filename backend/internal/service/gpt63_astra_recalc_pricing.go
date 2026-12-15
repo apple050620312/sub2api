@@ -5,23 +5,20 @@ import (
 	"math"
 	"strings"
 
-	"github.com/Wei-Shaw/sub2api/internal/pkg/openai"
+	"github.com/Wei-Shaw/sub2api/internal/domain"
 )
 
 type gpt63AstraUsage struct {
 	UsageLog
-	ChannelBillingSource string
-	AccountPlatform      string
-	Tokens               UsageTokens
-	OldCost              CostBreakdown
+	ChannelBillingSource   string
+	ChannelPolicyUncertain bool
+	AccountPlatform        string
+	Tokens                 UsageTokens
+	OldCost                CostBreakdown
 }
 
 func isGPT63AstraBillingModel(model string) bool {
-	if openai.GPT63ModelID(model) != "" {
-		return true
-	}
-	base, ok := normalizePricingModelNameForLookup(model)
-	return ok && openai.GPT63ModelID(base) != ""
+	return gpt63AstraPricingModelID(model) != ""
 }
 
 // OpenAI RecordUsage logs result.Model (the forwarded request name), the original
@@ -29,25 +26,24 @@ func isGPT63AstraBillingModel(model string) bool {
 // billing candidate. Reconstruct the primary candidate from the recorded channel's
 // billing policy and the recorded mapping. An account mapping normally bills the
 // upstream name, while requested/channel_mapped can explicitly override that name.
-func (row *gpt63AstraUsage) billingModels() (primary, upstream string) {
+func (row *gpt63AstraUsage) billingModel(concrete string) string {
 	requested := firstNonEmpty(row.RequestedModel, row.Model)
-	upstream = firstNonEmpty(optionalStringValue(row.UpstreamModel), row.Model)
 	switch row.ChannelBillingSource {
 	case BillingModelSourceRequested:
-		return requested, upstream
+		return requested
 	case BillingModelSourceChannelMapped:
 		if !strings.EqualFold(strings.TrimSpace(row.Model), strings.TrimSpace(requested)) {
-			return row.Model, upstream
+			return row.Model
 		}
 		// In a three-part chain, the middle hop is the recorded channel mapping.
 		if original, mapped, ok := strings.Cut(optionalStringValue(row.ModelMappingChain), "→"); ok &&
 			strings.EqualFold(original, requested) {
 			if channelModel, _, ok := strings.Cut(mapped, "→"); ok {
-				return channelModel, upstream
+				return channelModel
 			}
 		}
 	}
-	return upstream, upstream
+	return concrete
 }
 
 func (row *gpt63AstraUsage) costInput(ctx context.Context, resolver *ModelPricingResolver, group *Group, model string) CostInput {
@@ -76,31 +72,32 @@ func (row *gpt63AstraUsage) previousDefaultCost(billing *BillingService, longCon
 }
 
 func (row *gpt63AstraUsage) resolvedBillingModel(ctx context.Context, billing *BillingService, resolver *ModelPricingResolver, group *Group) (model string, ambiguous bool) {
-	primary, upstream := row.billingModels()
-	if group != nil && group.Platform == PlatformComposite && !strings.EqualFold(primary, upstream) {
+	upstream := firstNonEmpty(optionalStringValue(row.UpstreamModel), row.Model)
+	composite := group != nil && group.Platform == PlatformComposite
+	concrete := firstNonEmpty(row.Model, upstream)
+	if domain.UsesOpenAIGateway(row.AccountPlatform) || accountServesHostedModels(&Account{Platform: row.AccountPlatform}) ||
+		(composite && !billing.HasIdentifiedPositiveTokenPricing(concrete)) {
+		concrete = upstream
+	}
+	primary := row.billingModel(concrete)
+	if composite && !strings.EqualFold(primary, concrete) {
 		if !compositeAliasHasExplicitChannelPrice(row.costInput(ctx, resolver, group, primary).Resolved, primary) {
-			primary = upstream
+			primary = concrete
 		}
 	}
 
 	response := optionalStringValue(row.UpstreamResponseModel)
+	if row.ChannelPolicyUncertain {
+		// The current source may differ from the one that billed the request.
+		// Use the persisted candidates and the old price to resolve disagreements.
+		candidates := []string{primary, row.Model, row.RequestedModel, upstream, response}
+		candidates = append(candidates, strings.Split(optionalStringValue(row.ModelMappingChain), "→")...)
+		return row.inferAstraFromCosts(ctx, billing, resolver, group, candidates)
+	}
 	if row.ChannelBillingSource == BillingModelSourceResponse && response != "" &&
 		isGPT63AstraBillingModel(response) != isGPT63AstraBillingModel(primary) {
-		// A response declaration only wins when live billing accepted its price.
-		// The old components can identify a default-rate 6.3 bill unless the other
-		// model can also account for the same components (e.g. 6.2 Astra).
-		astra, other := response, primary
-		if isGPT63AstraBillingModel(primary) {
-			astra, other = primary, response
-		}
-		otherCost, err := billing.CalculateCostUnified(row.costInput(ctx, resolver, group, other))
-		if err == nil && sameGPT63TokenCosts(otherCost, &row.OldCost) {
-			return "", sameGPT63TokenCosts(row.previousDefaultCost(billing, row.LongContextBillingApplied), &row.OldCost)
-		}
-		if sameGPT63TokenCosts(row.previousDefaultCost(billing, row.LongContextBillingApplied), &row.OldCost) {
-			return astra, false
-		}
-		return "", true
+		// The upstream declaration only wins if live billing accepted its price.
+		return row.inferAstraFromCosts(ctx, billing, resolver, group, []string{primary, response})
 	}
 	if isGPT63AstraBillingModel(primary) {
 		return primary, false
@@ -115,6 +112,35 @@ func (row *gpt63AstraUsage) resolvedBillingModel(ctx context.Context, billing *B
 		}
 	}
 	return "", false
+}
+
+func (row *gpt63AstraUsage) inferAstraFromCosts(ctx context.Context, billing *BillingService, resolver *ModelPricingResolver, group *Group, candidates []string) (string, bool) {
+	var astra string
+	var others []string
+	for _, candidate := range candidates {
+		if strings.TrimSpace(candidate) == "" {
+			continue
+		}
+		if isGPT63AstraBillingModel(candidate) {
+			astra = firstNonEmpty(astra, candidate)
+		} else {
+			others = append(others, candidate)
+		}
+	}
+	if astra == "" || len(others) == 0 {
+		return astra, false
+	}
+	previous := row.previousDefaultCost(billing, row.LongContextBillingApplied)
+	if !sameGPT63TokenCosts(previous, &row.OldCost) {
+		return "", true
+	}
+	for _, candidate := range others {
+		cost, err := billing.CalculateCostUnified(row.costInput(ctx, resolver, group, candidate))
+		if err == nil && sameGPT63TokenCosts(cost, &row.OldCost) {
+			return "", true // The 6.2 Astra price, for example, is indistinguishable.
+		}
+	}
+	return astra, false
 }
 
 // PostgreSQL persists these costs as NUMERIC(20,10). Compare at that precision
