@@ -685,7 +685,7 @@ func TestGPT63PricingAcrossTiersCacheTTLAndLongContext(t *testing.T) {
 						cost, err := svc.CalculateCostUnified(lcInput)
 						require.NoError(t, err)
 						factor := 2.0
-						if kind == AccountTypeOAuth {
+						if kind == AccountTypeOAuth && openai.GPT63ModelID(billedModel) != "" {
 							factor = 1.0
 						}
 						require.InDelta(t, 272001*unit*factor, cost.InputCost, 1e-12)
@@ -718,8 +718,10 @@ func TestGPT63PricingPreservesCustomRates(t *testing.T) {
 			Models:      []string{model},
 			BillingMode: BillingModeToken,
 			InputPrice:  testPtrFloat64(9e-6),
+			OutputPrice: testPtrFloat64(21e-6),
 		}})
 		cost, err := resolver.billingService.CalculateCostUnified(CostInput{
+			Ctx:            context.Background(),
 			Model:          snapshot,
 			GroupID:        groupIDPtr(),
 			Resolver:       resolver,
@@ -729,7 +731,7 @@ func TestGPT63PricingPreservesCustomRates(t *testing.T) {
 		})
 		require.NoError(t, err)
 		require.Equal(t, float64(18e-6), cost.InputCost)
-		require.Equal(t, float64(80e-6/3), cost.OutputCost)
+		require.Equal(t, float64(42e-6), cost.OutputCost)
 	})
 }
 
