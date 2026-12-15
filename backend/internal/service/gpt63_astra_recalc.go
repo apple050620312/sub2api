@@ -53,7 +53,7 @@ func (r *GPT63AstraRecalculation) runWithDedicatedConnection(ctx context.Context
 		return err
 	}
 	db := sql.OpenDB(connector)
-	defer db.Close()
+	defer func() { _ = db.Close() }()
 	return r.run(ctx, db)
 }
 
@@ -98,7 +98,7 @@ func (r *GPT63AstraRecalculation) run(ctx context.Context, db *sql.DB) error {
 	if err != nil {
 		return err
 	}
-	defer conn.Close()
+	defer func() { _ = conn.Close() }()
 
 	var acquired bool
 	if err := conn.QueryRowContext(startCtx, "SELECT pg_try_advisory_lock($1)", gpt63RecalcLockID).Scan(&acquired); err != nil {
@@ -226,7 +226,7 @@ func loadGPT63UsageBatch(ctx context.Context, conn *sql.Conn, state gpt63RecalcS
 	if err != nil {
 		return nil, 0, err
 	}
-	defer rows.Close()
+	defer func() { _ = rows.Close() }()
 
 	var batch []gpt63AstraUsage
 	for rows.Next() {
@@ -346,7 +346,7 @@ func commitGPT63Batch(ctx context.Context, conn *sql.Conn, next *gpt63RecalcStat
 	if err != nil {
 		return err
 	}
-	defer tx.Rollback()
+	defer func() { _ = tx.Rollback() }()
 	for _, change := range corrections {
 		if err := change.apply(ctx, tx, next); err != nil {
 			return fmt.Errorf("修正 usage_logs.id=%d: %w", change.row.ID, err)
@@ -470,14 +470,14 @@ func (r *GPT63AstraRecalculation) invalidateCaches(ctx context.Context, conn *sq
 		for rows.Next() {
 			var item target
 			if err := rows.Scan(&item.id, &item.userID, &item.groupID); err != nil {
-				rows.Close()
+				_ = rows.Close()
 				cancel()
 				return err
 			}
 			targets = append(targets, item)
 		}
 		err = rows.Err()
-		rows.Close()
+		_ = rows.Close()
 		cancel()
 		if err != nil {
 			return err
