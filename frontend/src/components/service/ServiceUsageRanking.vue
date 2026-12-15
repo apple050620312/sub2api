@@ -3,7 +3,7 @@
     <div class="flex flex-wrap items-start justify-between gap-4">
       <div>
         <h2 class="font-semibold text-gray-900 dark:text-white">近 7 天使用者使用額度排行</h2>
-        <p class="mt-2 text-sm text-gray-500 dark:text-gray-400">統計最近 168 小時的使用紀錄，依實際扣除金額（美元）排序。</p>
+        <p class="mt-2 text-sm text-gray-500 dark:text-gray-400">依瀏覽器時區統計今天及前 6 天的使用紀錄，依實際扣除金額（美元）排序。</p>
         <p v-if="ranking" class="mt-2 text-xs text-gray-500 dark:text-gray-400">資料時間：{{ formatTime(ranking.updated_at) }}</p>
       </div>
       <button class="btn btn-secondary" :disabled="loading" @click="load(ranking?.page ?? 1)">重新整理</button>
@@ -44,8 +44,7 @@ import { getUserUsageRanking, type UserUsageRanking } from '@/api/serviceCenter'
 const ranking = ref<UserUsageRanking | null>(null)
 const loading = ref(false)
 const error = ref(false)
-const moneyFormatter = new Intl.NumberFormat('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 8 })
-const money = (value: number) => `$${moneyFormatter.format(value)}`
+const money = (value: number) => `$${value.toFixed(4)}`
 const formatTime = (value: string) => new Date(value).toLocaleString('zh-TW', { hour12: false })
 
 const load = async (page: number) => {

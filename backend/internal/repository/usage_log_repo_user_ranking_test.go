@@ -11,7 +11,7 @@ import (
 	_ "modernc.org/sqlite"
 )
 
-func TestUserUsageRankingAggregatesRollingWindowAndPaginates(t *testing.T) {
+func TestUserUsageRankingAggregatesCalendarWindowAndPaginates(t *testing.T) {
 	db, err := sql.Open("sqlite", ":memory:")
 	require.NoError(t, err)
 	t.Cleanup(func() { _ = db.Close() })
@@ -25,8 +25,8 @@ func TestUserUsageRankingAggregatesRollingWindowAndPaginates(t *testing.T) {
 	_, err = db.ExecContext(ctx, `INSERT INTO users VALUES (1, '甲'), (2, '乙'), (3, '')`)
 	require.NoError(t, err)
 
-	start := time.Date(2026, 12, 1, 12, 0, 0, 0, time.UTC)
-	end := start.Add(7 * 24 * time.Hour)
+	start := time.Date(2026, 12, 10, 0, 0, 0, 0, time.UTC)
+	end := start.AddDate(0, 0, 7)
 	insert := func(userID int, actual, total float64, at time.Time) {
 		_, err := db.ExecContext(ctx, `INSERT INTO usage_logs VALUES ($1, $2, $3, $4)`, userID, actual, total, at)
 		require.NoError(t, err)

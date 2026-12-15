@@ -33,8 +33,9 @@ describe('ServiceUsageRanking', () => {
     expect(getUserUsageRanking).toHaveBeenCalledWith(1)
     expect(wrapper.text()).toContain('使用者甲')
     expect(wrapper.text()).toContain('匿名使用者')
-    expect(wrapper.text()).toContain('$12.34567891')
-    expect(wrapper.text()).toContain('$0.00000001')
+    expect(wrapper.text()).toContain('依瀏覽器時區統計今天及前 6 天')
+    expect(wrapper.text()).toContain('$12.3457')
+    expect(wrapper.text()).toContain('$0.0000')
     expect(wrapper.text()).not.toContain('private@example.com')
 
     await button(wrapper, '下一頁').trigger('click')

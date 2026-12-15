@@ -2,9 +2,9 @@ package handler
 
 import (
 	"strconv"
-	"time"
 
 	"github.com/Wei-Shaw/sub2api/internal/pkg/response"
+	"github.com/Wei-Shaw/sub2api/internal/pkg/timezone"
 	middleware2 "github.com/Wei-Shaw/sub2api/internal/server/middleware"
 	"github.com/gin-gonic/gin"
 )
@@ -23,7 +23,7 @@ func (h *UsageHandler) GetUserUsageRanking(c *gin.Context) {
 			return
 		}
 	}
-	ranking, err := h.usageService.GetUserUsageRanking(c.Request.Context(), time.Now().UTC(), page)
+	ranking, err := h.usageService.GetUserUsageRanking(c.Request.Context(), timezone.NowInUserLocation(c.Query("timezone")), page)
 	if err != nil {
 		response.ErrorFrom(c, err)
 		return

@@ -9,6 +9,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/Wei-Shaw/sub2api/internal/pkg/timezone"
 	"github.com/Wei-Shaw/sub2api/internal/pkg/usagestats"
 	"github.com/Wei-Shaw/sub2api/internal/server/middleware"
 	"github.com/Wei-Shaw/sub2api/internal/service"
@@ -77,9 +78,6 @@ func TestUserUsageRankingReturnsNamesWithoutEmails(t *testing.T) {
 	after := time.Now().UTC()
 	require.Equal(t, http.StatusOK, rec.Code)
 	require.True(t, repo.called)
-	require.Equal(t, 7*24*time.Hour, repo.end.Sub(repo.start))
-	require.False(t, repo.end.Before(before))
-	require.False(t, repo.end.After(after))
 	require.Equal(t, 51, repo.limit)
 	require.Equal(t, 50, repo.offset)
 	require.NotContains(t, rec.Body.String(), "private@example.com")
@@ -90,11 +88,45 @@ func TestUserUsageRankingReturnsNamesWithoutEmails(t *testing.T) {
 		Data service.UserUsageRankingResponse `json:"data"`
 	}
 	require.NoError(t, json.Unmarshal(rec.Body.Bytes(), &result))
+	require.False(t, result.Data.UpdatedAt.Before(before))
+	require.False(t, result.Data.UpdatedAt.After(after))
 	require.Equal(t, 2, result.Data.Page)
 	require.True(t, result.Data.HasMore)
 	require.Len(t, result.Data.Items, 50)
 	require.Equal(t, usagestats.UserUsageRankingItem{Rank: 51, Username: "使用者甲", ActualCost: 12.34567891}, result.Data.Items[0])
 	require.Equal(t, usagestats.UserUsageRankingItem{Rank: 52, ActualCost: 2}, result.Data.Items[1])
+}
+
+func TestUserUsageRankingUsesRequestTimezone(t *testing.T) {
+	for _, tc := range []struct {
+		name     string
+		query    string
+		location string
+	}{
+		{name: "UTC", query: "?timezone=UTC", location: "UTC"},
+		{name: "Taipei", query: "?timezone=Asia%2FTaipei", location: "Asia/Taipei"},
+		{name: "New York", query: "?timezone=America%2FNew_York", location: "America/New_York"},
+		{name: "missing", location: timezone.Location().String()},
+		{name: "invalid", query: "?timezone=invalid", location: timezone.Location().String()},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			loc, err := time.LoadLocation(tc.location)
+			require.NoError(t, err)
+			repo := &rankingRepoStub{}
+			rec := httptest.NewRecorder()
+			rankingTestRouter(repo, true).ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/user/usage-ranking"+tc.query, nil))
+			require.Equal(t, http.StatusOK, rec.Code)
+
+			var result struct {
+				Data service.UserUsageRankingResponse `json:"data"`
+			}
+			require.NoError(t, json.Unmarshal(rec.Body.Bytes(), &result))
+			now := result.Data.UpdatedAt.In(loc)
+			today := time.Date(now.Year(), now.Month(), now.Day(), 0, 0, 0, 0, loc)
+			require.True(t, repo.start.Equal(time.Date(now.Year(), now.Month(), now.Day()-6, 0, 0, 0, 0, loc)))
+			require.True(t, repo.end.Equal(today.AddDate(0, 0, 1)))
+		})
+	}
 }
 
 func TestUserUsageRankingEmptyAndDatabaseFailure(t *testing.T) {

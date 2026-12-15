@@ -7,7 +7,7 @@ import (
 	"github.com/Wei-Shaw/sub2api/internal/pkg/usagestats"
 )
 
-// GetUserUsageRanking reads the rolling usage directly from usage logs. It does
+// GetUserUsageRanking reads usage directly from usage logs. It does
 // not select email addresses or expose user IDs in the result.
 func (r *usageLogRepository) GetUserUsageRanking(ctx context.Context, startTime, endTime time.Time, limit, offset int) (result []usagestats.UserUsageRankingItem, err error) {
 	const query = `
