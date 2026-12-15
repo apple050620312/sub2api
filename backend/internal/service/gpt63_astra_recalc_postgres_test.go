@@ -34,7 +34,7 @@ func gpt63RecalcTestDB(t *testing.T) *sql.DB {
 	_, err = db.Exec("SET search_path TO " + schema)
 	require.NoError(t, err)
 	_, err = db.Exec(`
-		CREATE TABLE settings (key text PRIMARY KEY, value text NOT NULL, updated_at timestamptz);
+		CREATE TABLE settings (key varchar(100) PRIMARY KEY, value text NOT NULL, updated_at timestamptz);
 		CREATE TABLE accounts (id bigint PRIMARY KEY, platform text NOT NULL);
 		CREATE TABLE channels (id bigint PRIMARY KEY, billing_model_source text, updated_at timestamptz NOT NULL);
 		CREATE TABLE usage_logs (
@@ -60,7 +60,7 @@ func gpt63RecalcTestDB(t *testing.T) *sql.DB {
 			daily_window_start timestamptz, weekly_window_start timestamptz, monthly_window_start timestamptz,
 			deleted_at timestamptz, updated_at timestamptz
 		);
-		CREATE TABLE audit_logs (id bigserial PRIMARY KEY, actor_role text, action text, extra jsonb);
+		CREATE TABLE audit_logs (id bigserial PRIMARY KEY, actor_role varchar(32), action varchar(128), extra jsonb);
 		INSERT INTO accounts VALUES (1, 'openai');
 	`)
 	require.NoError(t, err)

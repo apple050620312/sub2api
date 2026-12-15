@@ -427,14 +427,14 @@ func (change gpt63Correction) apply(ctx context.Context, tx *sql.Tx, state *gpt6
 
 	result, err = tx.ExecContext(ctx, `
 		INSERT INTO audit_logs (actor_role, action, extra)
-		SELECT 'system', $1, jsonb_build_object('reason', $2::text, 'subscription_id', $3::bigint,
+		SELECT 'system', $1::text, jsonb_build_object('reason', $2::text, 'subscription_id', $3::bigint,
 			'user_id', $4::bigint, 'group_id', $5::bigint)
 		WHERE NOT EXISTS (
-			SELECT 1 FROM audit_logs WHERE action = $1 AND extra->>'subscription_id' = $3::bigint::text
+			SELECT 1 FROM audit_logs WHERE action = $1::text AND extra->>'subscription_id' = $3::bigint::text
 		)
 	`, gpt63RecalcAuditAction, gpt63RecalcAuditReason, *row.SubscriptionID, row.UserID, groupID)
 	if err != nil {
-		return err
+		return fmt.Errorf("寫入訂閱用量稽核: %w", err)
 	}
 	added, err := result.RowsAffected()
 	state.Adjusted += added
