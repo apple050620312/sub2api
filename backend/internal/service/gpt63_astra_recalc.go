@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"math"
 	"sort"
 	"time"
 
@@ -216,11 +217,11 @@ func loadGPT63UsageBatch(ctx context.Context, conn *sql.Conn, state gpt63RecalcS
 		FROM usage_logs u
 		JOIN accounts a ON a.id = u.account_id
 		LEFT JOIN channels c ON c.id = u.channel_id
-		WHERE u.id > $1 AND u.id <= $2 AND
+		WHERE u.id > $1 AND u.id <= $2 AND u.created_at <= $5 AND
 		    (u.model ILIKE $3 OR u.requested_model ILIKE $3 OR u.upstream_model ILIKE $3
 		     OR u.model_mapping_chain ILIKE $3 OR u.upstream_response_model ILIKE $3)
 		ORDER BY u.id LIMIT $4
-	`, state.LastID, throughID, "%6.3%astra%", gpt63RecalcBatchSize)
+	`, state.LastID, throughID, "%6.3%astra%", gpt63RecalcBatchSize, state.StartedAt)
 	if err != nil {
 		return nil, 0, err
 	}
@@ -400,7 +401,7 @@ func (change gpt63Correction) apply(ctx context.Context, tx *sql.Tx, state *gpt6
 	if !inDaily && !inWeekly && !inMonthly {
 		state.OutsideWindows++
 	}
-	reduction := max(dailyReduction, weeklyReduction, monthlyReduction)
+	reduction := math.Max(dailyReduction, math.Max(weeklyReduction, monthlyReduction))
 	if reduction == 0 {
 		return nil
 	}
@@ -443,7 +444,7 @@ func gpt63WindowReduction(createdAt time.Time, windowStart *time.Time, usage, di
 	if windowStart == nil || createdAt.Before(*windowStart) {
 		return 0, false
 	}
-	return min(max(usage, 0), diff), true
+	return math.Min(math.Max(usage, 0), diff), true
 }
 
 func (r *GPT63AstraRecalculation) invalidateCaches(ctx context.Context, conn *sql.Conn) error {

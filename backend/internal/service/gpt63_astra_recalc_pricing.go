@@ -107,10 +107,12 @@ func (row *gpt63AstraUsage) resolvedBillingModel(ctx context.Context, billing *B
 	}
 	// An unpriced public alias falls through to the concrete model at billing.
 	// Require the old default components as evidence when inferring that fallback.
-	if isGPT63AstraBillingModel(upstream) &&
-		row.costInput(ctx, resolver, group, primary).Resolved.BasePricing == nil &&
-		sameGPT63TokenCosts(row.previousDefaultCost(billing, row.LongContextBillingApplied), &row.OldCost) {
-		return upstream, false
+	if isGPT63AstraBillingModel(upstream) {
+		pricing := row.costInput(ctx, resolver, group, primary).Resolved
+		if pricing.Mode == BillingModeToken && pricing.BasePricing == nil &&
+			sameGPT63TokenCosts(row.previousDefaultCost(billing, row.LongContextBillingApplied), &row.OldCost) {
+			return upstream, false
+		}
 	}
 	return "", false
 }
@@ -155,6 +157,7 @@ func (row *gpt63AstraUsage) reprice(ctx context.Context, billing *BillingService
 	// by several units at the last stored decimal.
 	if addOn < 4e-10 {
 		addOn = 0
+		oldTokens = row.OldCost.TotalCost
 	}
 	cost.TotalCost = gpt63USD(newTokens + addOn)
 
@@ -188,7 +191,7 @@ func (row *gpt63AstraUsage) reprice(ctx context.Context, billing *BillingService
 		rate = row.OldCost.ActualCost / oldChargeBase
 	}
 	if row.OldCost.ActualCost > 0 || oldChargeBase == 0 {
-		cost.ActualCost = gpt63USD(max(0, row.OldCost.ActualCost+(newChargeBase-oldChargeBase)*rate))
+		cost.ActualCost = gpt63USD(math.Max(0, row.OldCost.ActualCost+(newChargeBase-oldChargeBase)*rate))
 	} else {
 		// Keep the recorded zero for free/failed charges.
 		cost.ActualCost = 0
