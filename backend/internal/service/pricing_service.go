@@ -275,6 +275,16 @@ const (
 	gpt63AstraCacheReadPrice     = 0.4e-6 / 3
 )
 
+func gpt63AstraPricingModelID(model string) string {
+	if id := openai.GPT63ModelID(model); id != "" {
+		return id
+	}
+	if stripped, ok := normalizePricingModelNameForLookup(model); ok {
+		return openai.GPT63ModelID(stripped)
+	}
+	return ""
+}
+
 // tokenPriceOverrides tracks explicit nonnegative rates from pricing.override_file.
 // Keep this provenance with the parsed card so billing never rereads the file.
 type tokenPriceOverrides struct {
@@ -881,7 +891,7 @@ func applyGPT63AstraCatalogRates(data map[string]json.RawMessage) {
 		"long_context_output_cost_multiplier":       card.LongContextOutputCostMultiplier,
 	})
 	for name, entry := range data {
-		if openai.GPT63ModelID(name) != "" {
+		if gpt63AstraPricingModelID(name) != "" {
 			if merged, ok := mergePricingOverrideEntry(entry, patch); ok {
 				data[name] = merged
 			}

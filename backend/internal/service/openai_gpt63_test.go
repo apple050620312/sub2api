@@ -612,7 +612,8 @@ func TestGPT63PricingAcrossTiersCacheTTLAndLongContext(t *testing.T) {
 		"embedded catalog": NewBillingService(&config.Config{}, embeddedCatalog),
 		"old catalog": NewBillingService(nil, newStubPricingServiceFromJSON(t, `{
 			"gpt-6.3-astra": {"input_cost_per_token": 8e-6, "output_cost_per_token": 40e-6},
-			"gpt-6.3-astra-2026-12-11": {"input_cost_per_token": 8e-6, "output_cost_per_token": 40e-6}
+			"gpt-6.3-astra-2026-12-11": {"input_cost_per_token": 8e-6, "output_cost_per_token": 40e-6},
+			"gpt-6.3-astra:latest": {"input_cost_per_token": 8e-6, "output_cost_per_token": 40e-6}
 		}`)),
 	} {
 		t.Run(name, func(t *testing.T) {
