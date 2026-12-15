@@ -594,10 +594,14 @@ func TestGPT63MappedAliasPersistentCeilingEnforcedAcrossHTTPFallbacks(t *testing
 
 func TestGPT63PricingAcrossTiersCacheTTLAndLongContext(t *testing.T) {
 	const model = "gpt-6.3-astra"
-	const unit = 8e-6
+	const unit = 8e-6 / 3
 
 	embeddedJSON, err := os.ReadFile("../../resources/model-pricing/model_prices_and_context_window.json")
 	require.NoError(t, err)
+	var rawCatalog map[string]LiteLLMRawEntry
+	require.NoError(t, json.Unmarshal(embeddedJSON, &rawCatalog))
+	require.Equal(t, float64(8e-6/3), *rawCatalog[model].InputCostPerToken)
+	require.Equal(t, float64(40e-6/3), *rawCatalog[model].OutputCostPerToken)
 	embeddedCatalog := &PricingService{}
 	embeddedCatalog.pricingData, err = embeddedCatalog.parsePricingData(embeddedJSON)
 	require.NoError(t, err)
@@ -606,9 +610,14 @@ func TestGPT63PricingAcrossTiersCacheTTLAndLongContext(t *testing.T) {
 		"fallback":         newTestBillingService(),
 		"catalog fallback": NewBillingService(nil, newStubPricingServiceFromJSON(t, `{"other":{"input_cost_per_token":1}}`)),
 		"embedded catalog": NewBillingService(&config.Config{}, embeddedCatalog),
+		"old catalog": NewBillingService(nil, newStubPricingServiceFromJSON(t, `{
+			"gpt-6.3-astra": {"input_cost_per_token": 8e-6, "output_cost_per_token": 40e-6},
+			"gpt-6.3-astra-2026-12-11": {"input_cost_per_token": 8e-6, "output_cost_per_token": 40e-6}
+		}`)),
 	} {
 		t.Run(name, func(t *testing.T) {
-			for _, billedModel := range []string{model, "gpt-6.3-astra-2026-12-11"} {
+			require.NotSame(t, svc.fallbackPrices["gpt-6.2-astra"], svc.fallbackPrices[model])
+			for _, billedModel := range []string{model, "gpt-6.3-astra-2026-12-11", "openai/GPT_6.3_ASTRA_max", model + ":latest"} {
 				for _, resolver := range []*ModelPricingResolver{nil, NewModelPricingResolver(nil, svc)} {
 					enabled := true
 					tokens := UsageTokens{
@@ -619,8 +628,7 @@ func TestGPT63PricingAcrossTiersCacheTTLAndLongContext(t *testing.T) {
 						CacheCreation12hTokens: 20,
 						CacheReadTokens:        30,
 					}
-					// Standard: $8/1M input, $40/1M output, $10/1M 30m cache write,
-					// $20/1M 12h cache write, $0.40/1M cache read.
+					// Standard: one third of GPT-6.2 Astra across all token buckets.
 					standard, err := svc.CalculateCostUnified(CostInput{
 						Model:                     billedModel,
 						Tokens:                    tokens,
@@ -688,6 +696,41 @@ func TestGPT63PricingAcrossTiersCacheTTLAndLongContext(t *testing.T) {
 			require.Zero(t, svc.fallbackPrices[model].UltrafastMultiplier)
 		})
 	}
+}
+
+func TestGPT63PricingPreservesCustomRates(t *testing.T) {
+	const model = "gpt-6.3-astra"
+	const snapshot = model + "-2026-12-11"
+	t.Run("operator override file", func(t *testing.T) {
+		catalog := newPricingServiceWithOverride(t, `{"gpt-6.3-astra":{"input_cost_per_token":9e-6}}`)
+		var err error
+		catalog.pricingData, err = catalog.parsePricingData([]byte(`{"gpt-6.3-astra":{"input_cost_per_token":8e-6}}`))
+		require.NoError(t, err)
+		card, err := NewBillingService(nil, catalog).GetModelPricing(snapshot)
+		require.NoError(t, err)
+		require.Equal(t, float64(9e-6), card.InputPricePerToken)
+		require.Equal(t, float64(40e-6/3), card.OutputPricePerToken)
+	})
+
+	t.Run("channel override", func(t *testing.T) {
+		resolver := newResolverWithChannel(t, []ChannelModelPricing{{
+			Platform:    PlatformAnthropic, // Platform served by the test channel.
+			Models:      []string{model},
+			BillingMode: BillingModeToken,
+			InputPrice:  testPtrFloat64(9e-6),
+		}})
+		cost, err := resolver.billingService.CalculateCostUnified(CostInput{
+			Model:          snapshot,
+			GroupID:        groupIDPtr(),
+			Resolver:       resolver,
+			ServiceTier:    OpenAIFastTierPriority,
+			Tokens:         UsageTokens{InputTokens: 1, OutputTokens: 1},
+			RateMultiplier: 1,
+		})
+		require.NoError(t, err)
+		require.Equal(t, float64(18e-6), cost.InputCost)
+		require.Equal(t, float64(80e-6/3), cost.OutputCost)
+	})
 }
 
 func TestGPT63RelayManifestTemplate(t *testing.T) {

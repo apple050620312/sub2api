@@ -644,9 +644,20 @@ func (s *BillingService) initFallbackPricing() {
 		LongContextInputMultiplier:         2,
 		LongContextOutputMultiplier:        1.5,
 	}
-	// GPT-6.3 Astra shares the static token rates of 6.2 Astra ($8/$40 per 1M).
-	// Request-specific tier policies are applied to a copy after resolving the model.
-	s.fallbackPrices["gpt-6.3-astra"] = s.fallbackPrices["gpt-6.2-astra"]
+	s.fallbackPrices["gpt-6.3-astra"] = &ModelPricing{
+		InputPricePerToken:                 gpt63AstraInputPrice,
+		InputPricePerTokenPriority:         gpt63AstraInputPrice * 2,
+		OutputPricePerToken:                gpt63AstraOutputPrice,
+		OutputPricePerTokenPriority:        gpt63AstraOutputPrice * 2,
+		CacheCreationPricePerToken:         gpt63AstraCacheCreationPrice,
+		CacheCreationPricePerTokenPriority: gpt63AstraCacheCreationPrice * 2,
+		CacheReadPricePerToken:             gpt63AstraCacheReadPrice,
+		CacheReadPricePerTokenPriority:     gpt63AstraCacheReadPrice * 2,
+		CacheCreationPriceExplicit:         true,
+		LongContextInputThreshold:          272_000,
+		LongContextInputMultiplier:         2,
+		LongContextOutputMultiplier:        1.5,
+	}
 	s.fallbackPrices["gpt-6.1-sol"] = &ModelPricing{
 		InputPricePerToken:                 2e-6,
 		InputPricePerTokenPriority:         4e-6,
@@ -1770,6 +1781,9 @@ func (s *BillingService) getModelPricingAtOnce(model string, pricingAt time.Time
 	var fallback *ModelPricing
 	if identifiedOnly {
 		fallback = s.fallbackPrices[model]
+		if base := openai.GPT63ModelID(model); base != "" {
+			fallback = s.fallbackPrices[base]
+		}
 	} else {
 		fallback = s.getFallbackPricing(model)
 	}
