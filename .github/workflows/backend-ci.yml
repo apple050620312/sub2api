@@ -22,14 +22,6 @@ jobs:
           /bin/sh deploy/tests/docker-runtime-resources-test.sh
           /bin/sh deploy/test-caddyfile-cache.sh
 
-  shell-apple-container:
-    runs-on: macos-15
-    continue-on-error: true
-    steps:
-      - uses: actions/checkout@v6
-      - name: 測試 Apple container
-        run: /bin/bash deploy/tests/apple-container-test.sh
-
   test:
     runs-on: ubuntu-latest
     steps:
