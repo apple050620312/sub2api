@@ -168,6 +168,12 @@ func runMainServer() {
 		}
 	}
 
+	// Application initialization has applied migrations. The one-time backfill
+	// uses its own connection and can finish while health checks are served.
+	recalcCtx, stopRecalc := context.WithCancel(context.Background())
+	defer stopRecalc()
+	go app.GPT63AstraRecalculation.Run(recalcCtx)
+
 	// 启动服务器
 	go func() {
 		if err := app.Server.ListenAndServe(); err != nil && !errors.Is(err, http.ErrServerClosed) {
@@ -183,6 +189,7 @@ func runMainServer() {
 	<-quit
 
 	log.Println("Shutting down server...")
+	stopRecalc()
 
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()

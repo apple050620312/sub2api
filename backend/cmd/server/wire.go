@@ -25,10 +25,11 @@ import (
 )
 
 type Application struct {
-	Server        *http.Server
-	PromptAudit   *securityaudit.PromptService
-	PluginManager *service.PluginManager
-	Cleanup       func()
+	Server                  *http.Server
+	PromptAudit             *securityaudit.PromptService
+	PluginManager           *service.PluginManager
+	GPT63AstraRecalculation *service.GPT63AstraRecalculation
+	Cleanup                 func()
 }
 
 func initializeApplication(buildInfo handler.BuildInfo) (*Application, error) {
@@ -61,7 +62,8 @@ func initializeApplication(buildInfo handler.BuildInfo) (*Application, error) {
 		provideCleanup,
 
 		// Application struct
-		wire.Struct(new(Application), "Server", "PromptAudit", "PluginManager", "Cleanup"),
+		service.NewGPT63AstraRecalculation,
+		wire.Struct(new(Application), "Server", "PromptAudit", "PluginManager", "GPT63AstraRecalculation", "Cleanup"),
 	)
 	return nil, nil
 }
@@ -140,6 +142,7 @@ func provideCleanup(
 	opencodeGoUsage *service.OpenCodeGoUsageService,
 	auditLog *service.AuditLogService,
 	openAIAutoReset *service.OpenAIQuotaAutoResetService,
+	servicePoolReset *service.ServicePoolResetService,
 	promptAudit *securityaudit.PromptService,
 	pluginManager *service.PluginManager,
 ) func() {
@@ -158,6 +161,12 @@ func provideCleanup(
 
 		// 应用层清理步骤可并行执行，基础设施资源（Redis/Ent）最后按顺序关闭。
 		parallelSteps := []cleanupStep{
+			{"ServicePoolResetService", func() error {
+				if servicePoolReset != nil {
+					servicePoolReset.Stop()
+				}
+				return nil
+			}},
 			{"DigestSessionStore", func() error {
 				if digestSessions != nil {
 					digestSessions.Close()

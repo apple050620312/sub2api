@@ -211,6 +211,7 @@ export interface LoginAgreementDocument {
 }
 
 export interface PublicSettings {
+  discord_login_only?: boolean
   registration_enabled: boolean
   email_verify_enabled: boolean
   force_email_on_third_party_signup: boolean
@@ -2104,6 +2105,117 @@ export interface DashboardStats {
   // 性能指标
   rpm: number // 近5分钟平均每分钟请求数
   tpm: number // 近5分钟平均每分钟Token数
+}
+
+export interface Dynamic5hPressureStatus {
+  stale: boolean
+  enabled: boolean
+  data_available: boolean
+  pressure: number
+  raw_pressure: number
+  state: 'normal' | 'peak'
+  peak_active: boolean
+  account_count: number
+  active_user_count: number
+  remaining_capacity: number
+  burn_rate_per_hour: number
+  projected_demand: number
+  evaluated_at: string
+  capacity_recovering_next_hour: number
+  excluded_account_count: number
+  next_reset_at?: string
+  peak_threshold: number
+  normal_threshold: number
+}
+
+// 號池可用量因帳號窗口重置而回升後的狀態。
+export interface Dynamic5hRecoveryStep {
+  at: string
+  available_percent: number
+  gained_percent: number
+  accounts: number
+}
+
+export interface Dynamic5hUserStatus {
+  quota_available: boolean
+  seven_day_limit_usd: number
+  limit_usd: number
+  usage_usd: number
+  remaining_usd: number
+  pool?: {
+    pressure_status?: Dynamic5hPressureStatus
+    accounts: Array<{
+      name: string
+      platform: string
+      included: boolean
+      reason: string
+      five_hour_used_percent?: number
+      five_hour_reset_at?: string
+      seven_day_used_percent?: number
+      seven_day_reset_at?: string
+    }>
+    five_hour_used_percent?: number
+    five_hour_sample_count: number
+    seven_day_used_percent?: number
+    seven_day_sample_count: number
+    usable_account_count?: number
+    five_hour_recovery?: Dynamic5hRecoveryStep[]
+    seven_day_recovery?: Dynamic5hRecoveryStep[]
+    reset_credit_count?: number
+    reset_credit_account_count?: number
+    reset_credit_next_expire_at?: string
+    reset_credits?: Array<{ expires_at?: string }>
+    stale: boolean
+    evaluated_at: string
+    next_reset_at?: string
+  }
+  enabled: boolean
+  state: 'normal' | 'peak'
+  limit_active: boolean
+  currently_limited: boolean
+  usage_percent: number
+  remaining_percent: number
+  window_started_at?: string
+  recover_at?: string
+  exempt: boolean
+  warning_level: 'normal' | 'warning' | 'borrowed' | 'limited'
+}
+
+export interface Dynamic5hAdminUserStatus extends Dynamic5hUserStatus {
+  user_id: number
+  email: string
+  active: boolean
+  exempt: boolean
+}
+
+export interface Dynamic5hAdminOverview {
+  pool: Dynamic5hPressureStatus
+  users: Dynamic5hAdminUserStatus[]
+  accounts: Array<{
+    account_id: number
+    name: string
+    platform: string
+    included: boolean
+    reason: string
+    five_hour_used_percent?: number
+    five_hour_reset_at?: string
+    seven_day_used_percent?: number
+    seven_day_reset_at?: string
+    rejoin_at?: string
+  }>
+  audit_logs: Array<{
+    id: number
+    user_id: number
+    actor_user_id?: number
+    actor_email?: string
+    user_email?: string
+    action: string
+    before_usage?: number
+    after_usage?: number
+    old_policy?: { exempt: boolean }
+    new_policy?: { exempt: boolean }
+    created_at: string
+  }>
 }
 
 export interface UsageStatsResponse {

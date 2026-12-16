@@ -53,6 +53,7 @@ func RegisterAdminRoutes(
 
 		// OpenAI OAuth
 		registerOpenAIOAuthRoutes(admin, h)
+		registerServiceCenterRoutes(admin, h)
 
 		// Gemini OAuth
 		registerGeminiOAuthRoutes(admin, h)
@@ -132,6 +133,22 @@ func RegisterAdminRoutes(
 
 		// 操作审计日志
 		registerAuditLogRoutes(admin, h, stepUpAuth)
+	}
+}
+
+func registerServiceCenterRoutes(admin *gin.RouterGroup, h *handler.Handlers) {
+	onboarding := admin.Group("/onboarding")
+	{
+		onboarding.GET("", h.Admin.ServiceCenter.GetAdminOverview)
+		onboarding.GET("/config", h.Admin.ServiceCenter.GetAdminConfig)
+		onboarding.PUT("/config", h.Admin.ServiceCenter.UpdateAdminConfig)
+		onboarding.GET("/reset-monitor", h.Admin.ServiceCenter.GetResetMonitor)
+		onboarding.PUT("/reset-monitor", h.Admin.ServiceCenter.UpdateResetMonitor)
+		onboarding.GET("/discord/members", h.Admin.ServiceCenter.ListDiscordMembers)
+		onboarding.GET("/discord/channels", h.Admin.ServiceCenter.ListDiscordChannels)
+		onboarding.POST("/discord/bind", h.Admin.ServiceCenter.BindDiscordMember)
+		onboarding.POST("/accounts/:id/bind", h.Admin.ServiceCenter.BindAccount)
+		onboarding.DELETE("/accounts/:id/bind", h.Admin.ServiceCenter.UnbindAccount)
 	}
 }
 
@@ -286,6 +303,12 @@ func registerDashboardRoutes(admin *gin.RouterGroup, h *handler.Handlers) {
 	{
 		dashboard.GET("/snapshot-v2", h.Admin.Dashboard.GetSnapshotV2)
 		dashboard.GET("/stats", h.Admin.Dashboard.GetStats)
+		dashboard.GET("/5h-pressure", h.Admin.Dashboard.GetDynamic5hPressure)
+		dashboard.GET("/5h-pressure/overview", h.Admin.Dashboard.GetDynamic5hPressureOverview)
+		dashboard.GET("/5h-pressure/config", h.Admin.Dashboard.GetDynamic5hPressureConfig)
+		dashboard.PUT("/5h-pressure/config", h.Admin.Dashboard.SetDynamic5hPressureConfig)
+		dashboard.PUT("/5h-pressure/users/:user_id/policy", h.Admin.Dashboard.SetDynamic5hUserPolicy)
+		dashboard.POST("/5h-pressure/users/:user_id/reset", h.Admin.Dashboard.ResetDynamic5hUser)
 		dashboard.GET("/realtime", h.Admin.Dashboard.GetRealtimeMetrics)
 		dashboard.GET("/trend", h.Admin.Dashboard.GetUsageTrend)
 		dashboard.GET("/models", h.Admin.Dashboard.GetModelStats)

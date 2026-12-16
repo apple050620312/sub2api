@@ -59,6 +59,43 @@ export default {
     addBalanceWithCode: '使用兑换码充值'
   },
 
+  serviceCenter: {
+    title: '服务中心',
+    adminTitle: '服务管理',
+    description: '在同一页面完成账号接入、使用配置和滚动用量查看。',
+    setupTitle: '新手引导'
+  },
+
+  dynamic5h: {
+    weeklyAllowance: '订阅周额度：{value}',
+    updatedAt: '数据更新时间',
+    stale: '数据已过期，暂不执行限额保护',
+    title: '5 小时限额',
+    unavailable: '暂无设有周美元额度的有效订阅，不执行额外五小时限制；订阅和账号自身的限制仍然有效。',
+    disabled: '五小时尖峰保护已停用。',
+    normal: '正常',
+    peak: '高峰保护',
+    limited: '已限制',
+    available: '可使用',
+    usage: '5 小时用量',
+    remaining: '剩余',
+    recover: '预计恢复',
+    rulesTitle: '使用规则',
+    ruleNormal: '资源充足时不会额外限制你；未使用的账号容量可以被暂时借用。',
+    rulePeak: '压力达到 100% 进入尖峰，低于 90% 退出。仅在尖峰时，对达到五小时额度的用户限制新请求；非尖峰不限制。',
+    ruleDynamic: '五小时额度 = 所有有效订阅的周美元额度之和 × 15%。用量取使用记录中的实际消费，按模型价格和计费倍率计算，不随其他用户的用量或活跃人数改变。',
+    ruleRecover: '只限制后续新请求，不追回已经成功完成的用量；用量随近 5 小时窗口滚动恢复。',
+    exempt: '你的账号目前豁免高峰限制',
+    warning: {
+      normal: '当前用量处于公平份额内。',
+      warning: '已使用超过公平份额的 80%，请留意后续用量。',
+      borrowed: '已超过公平份额；正常状态仍可借用闲置容量，高峰时可能受到限制。',
+      limited: '高峰保护已生效，新的请求将等待用量恢复。'
+    },
+    now: '现在',
+    refresh: '刷新'
+  },
+
   // Groups (shared)
   groups: {
     subscription: '订阅'
@@ -66,6 +103,9 @@ export default {
 
   // API Keys
   keys: {
+    window5h: '5 小时',
+    window1d: '1 天',
+    window7d: '7 天',
     title: 'API 密钥',
     description: '管理您的 API 密钥和访问令牌',
     searchPlaceholder: '搜索名称或Key...',

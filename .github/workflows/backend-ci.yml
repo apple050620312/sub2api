@@ -21,13 +21,14 @@ permissions:
 
 jobs:
   shell:
-    runs-on: macos-15
+    runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v6
       - name: Check deployment scripts
         run: |
           /bin/bash -n deploy/apple-container.sh
-          /bin/bash deploy/tests/apple-container-test.sh
+          /bin/bash -n deploy/update-ghcr.sh
+          /bin/bash deploy/tests/ghcr-update-test.sh
           /bin/sh deploy/tests/docker-compose-security-test.sh
           /bin/sh deploy/tests/docker-compose-gateway-env-test.sh
           /bin/sh deploy/tests/docker-runtime-resources-test.sh
@@ -59,6 +60,9 @@ jobs:
       - name: OpenAI recording concurrency checks
         working-directory: backend
         run: go test -race -tags=unit -timeout=60s -run '^Test(Recorder|OpenAIRecording)' ./internal/pkg/upstreamrecord ./internal/service
+      - name: Service center race tests
+        working-directory: backend
+        run: go test -race -tags=unit ./internal/service ./internal/repository -run 'TestDynamic5h|TestCalculateDynamic5h|TestNextDynamic5h|TestOnboarding|TestServicePoolReset|TestResetMonitor' -count=1
 
   frontend:
     runs-on: ubuntu-latest

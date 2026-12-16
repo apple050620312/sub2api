@@ -1085,6 +1085,9 @@ type GatewayConfig struct {
 	// OpenAIHighEffortFirstOutputTimeoutSeconds: high/xhigh/max 推理的首个语义输出超时（秒）。
 	// 0 表示回退到 OpenAIFirstOutputTimeoutSeconds。
 	OpenAIHighEffortFirstOutputTimeoutSeconds int `mapstructure:"openai_high_effort_first_output_timeout_seconds"`
+	// OpenAIOverloadRecoveryBudgetSeconds bounds replay after overload or transient
+	// 5xx, measured from HTTP handler entry. 0 uses the legacy count-based policy.
+	OpenAIOverloadRecoveryBudgetSeconds int `mapstructure:"openai_overload_recovery_budget_seconds"`
 	// 请求体最大字节数，用于网关请求体大小限制
 	MaxBodySize int64 `mapstructure:"max_body_size"`
 	// RequestBodyMemoryBudgetBytes bounds buffered ingress allocations per instance; 0 disables it.
@@ -1149,7 +1152,8 @@ type GatewayConfig struct {
 	// OpenAIProxyStreamCircuit: Responses SSE 代理断流熔断策略。
 	OpenAIProxyStreamCircuit GatewayOpenAIProxyStreamCircuitConfig `mapstructure:"openai_proxy_stream_circuit"`
 	// ImageConcurrency: 图片生成独立并发限制配置（默认关闭）
-	ImageConcurrency ImageConcurrencyConfig `mapstructure:"image_concurrency"`
+	ImageConcurrency  ImageConcurrencyConfig  `mapstructure:"image_concurrency"`
+	Dynamic5hPressure Dynamic5hPressureConfig `mapstructure:"dynamic_5h_pressure"`
 
 	// HTTP 上游连接池配置（性能优化：支持高并发场景调优）
 	// MaxIdleConns: 所有主机的最大空闲连接总数
@@ -1247,6 +1251,15 @@ type GatewayConfig struct {
 	// CNProviders: 国产 OpenAI 兼容供应商（kimi/zhipu/deepseek）的余额检测配置。
 	// 仅作用于 payg（按量付费）账号：周期探测余额，低于阈值则临时停调。
 	CNProviders GatewayCNProvidersConfig `mapstructure:"cn_providers"`
+}
+
+// Dynamic5hPressureConfig controls the pool-wide five-hour pressure guard.
+type Dynamic5hPressureConfig struct {
+	Enabled                bool    `mapstructure:"enabled"`
+	RefreshIntervalSeconds int     `mapstructure:"refresh_interval_seconds"`
+	PeakThreshold          float64 `mapstructure:"peak_threshold"`
+	NormalThreshold        float64 `mapstructure:"normal_threshold"`
+	EWMAAlpha              float64 `mapstructure:"ewma_alpha"`
 }
 
 // GatewayGrokConfig holds Grok-specific gateway scheduling knobs.
@@ -1395,6 +1408,9 @@ type GatewayOpenAIWSConfig struct {
 	APIKeyEnabled bool `mapstructure:"apikey_enabled"`
 	// ForceHTTP: 全局强制 HTTP（用于紧急回滚）
 	ForceHTTP bool `mapstructure:"force_http"`
+	// HTTPIngressWSUpstreamEnabled 允许 HTTP/SSE 入站的 /v1/responses 请求改用 WSv2 上游；
+	// 仍需账号本身启用 WSv2。/responses/compact 始终走 HTTP。默认 false。
+	HTTPIngressWSUpstreamEnabled bool `mapstructure:"http_ingress_ws_upstream_enabled"`
 	// AllowStoreRecovery: 允许在 WSv2 下按策略恢复 store=true（默认 false）
 	AllowStoreRecovery bool `mapstructure:"allow_store_recovery"`
 	// IngressPreviousResponseRecoveryEnabled: ingress 模式收到 previous_response_not_found 时，是否允许自动去掉 previous_response_id 重试一次（默认 true）
@@ -2567,6 +2583,7 @@ func setDefaults() {
 	viper.SetDefault("gateway.disable_openai_transport_error_cooldown", false)
 	viper.SetDefault("gateway.grok_response_header_timeout", 120)
 	viper.SetDefault("gateway.openai_first_output_timeout_seconds", 0)
+	viper.SetDefault("gateway.openai_overload_recovery_budget_seconds", 120)
 	viper.SetDefault("gateway.openai_high_effort_first_output_timeout_seconds", 0)
 	viper.SetDefault("gateway.log_upstream_error_body", true)
 	viper.SetDefault("gateway.log_upstream_error_body_max_bytes", 2048)
@@ -2593,6 +2610,7 @@ func setDefaults() {
 	viper.SetDefault("gateway.openai_ws.oauth_enabled", true)
 	viper.SetDefault("gateway.openai_ws.apikey_enabled", true)
 	viper.SetDefault("gateway.openai_ws.force_http", false)
+	viper.SetDefault("gateway.openai_ws.http_ingress_ws_upstream_enabled", false)
 	viper.SetDefault("gateway.openai_ws.allow_store_recovery", false)
 	viper.SetDefault("gateway.openai_ws.ingress_previous_response_recovery_enabled", true)
 	viper.SetDefault("gateway.openai_ws.store_disabled_conn_mode", "strict")
@@ -2668,6 +2686,11 @@ func setDefaults() {
 	viper.SetDefault("gateway.image_concurrency.overflow_mode", ImageConcurrencyOverflowModeReject)
 	viper.SetDefault("gateway.image_concurrency.wait_timeout_seconds", 30)
 	viper.SetDefault("gateway.image_concurrency.max_waiting_requests", 100)
+	viper.SetDefault("gateway.dynamic_5h_pressure.enabled", true)
+	viper.SetDefault("gateway.dynamic_5h_pressure.refresh_interval_seconds", 30)
+	viper.SetDefault("gateway.dynamic_5h_pressure.peak_threshold", 1.0)
+	viper.SetDefault("gateway.dynamic_5h_pressure.normal_threshold", 0.9)
+	viper.SetDefault("gateway.dynamic_5h_pressure.ewma_alpha", 0.35)
 	viper.SetDefault("gateway.antigravity_gemini_omit_include_thoughts", false)
 	viper.SetDefault("gateway.antigravity_fallback_cooldown_minutes", 1)
 	viper.SetDefault("gateway.antigravity_extra_retries", 10)
@@ -3549,6 +3572,9 @@ func (c *Config) Validate() error {
 	if c.Gateway.OpenAIFirstOutputTimeoutSeconds < 0 || c.Gateway.OpenAIFirstOutputTimeoutSeconds > 600 ||
 		(c.Gateway.OpenAIFirstOutputTimeoutSeconds > 0 && c.Gateway.OpenAIFirstOutputTimeoutSeconds < 30) {
 		return fmt.Errorf("gateway.openai_first_output_timeout_seconds must be 0 or between 30-600 seconds")
+	}
+	if c.Gateway.OpenAIOverloadRecoveryBudgetSeconds < 0 || c.Gateway.OpenAIOverloadRecoveryBudgetSeconds > 600 {
+		return fmt.Errorf("gateway.openai_overload_recovery_budget_seconds must be between 0 and 600")
 	}
 	if c.Gateway.OpenAIHighEffortFirstOutputTimeoutSeconds < 0 || c.Gateway.OpenAIHighEffortFirstOutputTimeoutSeconds > 1800 ||
 		(c.Gateway.OpenAIHighEffortFirstOutputTimeoutSeconds > 0 && c.Gateway.OpenAIHighEffortFirstOutputTimeoutSeconds < 30) {

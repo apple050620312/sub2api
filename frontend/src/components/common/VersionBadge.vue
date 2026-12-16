@@ -1,5 +1,5 @@
-<template>
-  <div class="relative">
+﻿<template>
+  <div class="relative min-w-0 max-w-full">
     <!-- Admin: Full version badge with dropdown -->
     <template v-if="isAdmin">
       <div class="flex flex-wrap items-center gap-1">
@@ -57,7 +57,7 @@
         <div
           v-if="dropdownOpen"
           ref="dropdownRef"
-          class="absolute left-0 z-50 mt-2 overflow-hidden whitespace-normal rounded-xl border border-gray-200 bg-white shadow-lg transition-all duration-200 dark:border-dark-700 dark:bg-dark-800"
+          class="absolute left-0 z-50 mt-2 max-w-[calc(100vw-6rem)] overflow-hidden whitespace-normal rounded-xl border border-gray-200 bg-white shadow-lg transition-all duration-200 dark:border-dark-700 dark:bg-dark-800"
           :class="rollbackPanelOpen && isReleaseBuild ? 'w-80' : 'w-64'"
         >
           <!-- Header with refresh button -->
@@ -106,17 +106,17 @@
             <template v-else>
               <!-- Version display - centered and prominent -->
               <div class="mb-4 text-center">
-                <div class="inline-flex items-center gap-2">
+                <div class="inline-flex max-w-full items-center justify-center gap-2">
                   <span
                     v-if="currentVersion"
-                    class="text-2xl font-bold text-gray-900 dark:text-white"
-                    >v{{ currentVersion }}</span
+                    class="min-w-0 break-all text-2xl font-bold text-gray-900 dark:text-white"
+                    >{{ displayVersion }}</span
                   >
                   <span v-else class="text-2xl font-bold text-gray-400 dark:text-dark-500">--</span>
                   <!-- Show check mark when up to date -->
                   <span
                     v-if="!hasUpdate"
-                    class="flex h-5 w-5 items-center justify-center rounded-full bg-green-100 dark:bg-green-900/30"
+                    class="flex h-5 w-5 shrink-0 items-center justify-center rounded-full bg-green-100 dark:bg-green-900/30"
                   >
                     <svg
                       class="h-3 w-3 text-green-600 dark:text-green-400"
@@ -131,6 +131,7 @@
                     </svg>
                   </span>
                 </div>
+                <p v-if="isCommitVersion" class="mt-2 select-all break-all font-mono text-xs leading-relaxed text-gray-500 dark:text-dark-400">{{ currentVersion }}</p>
                 <p class="mt-1 text-xs text-gray-500 dark:text-dark-400">
                   {{
                     hasUpdate
@@ -657,8 +658,8 @@
     </template>
 
     <!-- Non-admin: Simple static version text -->
-    <span v-else-if="version" class="text-xs text-gray-500 dark:text-dark-400">
-      v{{ version }}
+    <span v-else-if="version" class="block truncate text-xs text-gray-500 dark:text-dark-400" :title="version">
+      {{ formatVersion(version) }}
     </span>
   </div>
 </template>
@@ -700,6 +701,8 @@ const dropdownRef = ref<HTMLElement | null>(null)
 // Use store's cached version state
 const loading = computed(() => appStore.versionLoading)
 const currentVersion = computed(() => appStore.currentVersion || props.version || '')
+const isCommitVersion = computed(() => /-[a-f\d]{40}$/i.test(currentVersion.value))
+const displayVersion = computed(() => formatVersion(currentVersion.value))
 const latestVersion = computed(() => appStore.latestVersion)
 const hasUpdate = computed(() => appStore.hasUpdate)
 const releaseInfo = computed(() => appStore.releaseInfo)
@@ -723,6 +726,12 @@ const forkTitle = computed(
   () =>
     `${t('version.forkLabel')} v${currentVersion.value}：${hasUpdate.value ? t('version.updateAvailable') : t('version.upToDate')}`
 )
+
+function formatVersion(version: string) {
+  const commitVersion = version.match(/^(.*)-([a-f\d]{40})$/i)
+  if (commitVersion) return `${commitVersion[1]} · ${commitVersion[2].slice(0, 7)}`
+  return version.startsWith('v') ? version : `v${version}`
+}
 
 // Update process states (local to this component)
 const updating = ref(false)

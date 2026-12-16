@@ -59,6 +59,43 @@ export default {
     addBalanceWithCode: 'Add balance with a code'
   },
 
+  serviceCenter: {
+    title: 'Service center',
+    adminTitle: 'Service management',
+    description: 'Manage account access, setup and rolling usage in one place.',
+    setupTitle: 'Setup guide'
+  },
+
+  dynamic5h: {
+    weeklyAllowance: 'Subscription weekly allowance: {value}',
+    updatedAt: 'Last updated',
+    stale: 'Data is stale; enforcement is paused',
+    title: '5h Fair Usage',
+    unavailable: 'No active subscription has a weekly USD allowance. Extra five-hour limits are off; subscription and account limits still apply.',
+    disabled: 'Five-hour peak protection is disabled.',
+    normal: 'Normal',
+    peak: 'Peak',
+    limited: 'Limited',
+    available: 'Available',
+    usage: '5h Usage',
+    remaining: 'Remaining',
+    recover: 'Recover',
+    rulesTitle: 'Usage rules',
+    ruleNormal: 'When capacity is available, there is no extra limit; unused account capacity may be temporarily borrowed.',
+    rulePeak: 'Peak mode starts at 100% pressure and ends below 90%. New requests at or above the allowance are limited only during peak mode; outside peak mode there is no extra limit.',
+    ruleDynamic: 'The five-hour allowance is 15% of the sum of active subscription weekly USD allowances. Usage is actual billed spending including model prices and billing multipliers, independent of other users and active user counts.',
+    ruleRecover: 'Only new requests are limited. Successful usage is not clawed back, and the rolling five-hour window recovers over time.',
+    exempt: 'Your account is currently exempt from peak enforcement',
+    warning: {
+      normal: 'Current usage is within your fair share.',
+      warning: 'More than 80% of your fair share has been used.',
+      borrowed: 'Usage is above fair share; borrowing remains available outside peak periods.',
+      limited: 'Peak protection is active and new requests wait for usage to recover.'
+    },
+    now: 'Now',
+    refresh: 'Refresh'
+  },
+
   // Groups (shared)
   groups: {
     subscription: 'Sub'
@@ -66,6 +103,9 @@ export default {
 
   // API Keys
   keys: {
+    window5h: '5 hours',
+    window1d: '1 day',
+    window7d: '7 days',
     title: 'API Keys',
     description: 'Manage your API keys and access tokens',
     searchPlaceholder: 'Search name or key...',

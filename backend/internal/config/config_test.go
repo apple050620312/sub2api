@@ -117,6 +117,15 @@ func TestLoadDefaultModelsListReadMaxBytes(t *testing.T) {
 	require.Equal(t, DefaultModelsListReadMaxBytes, cfg.Gateway.ModelsListReadMaxBytes)
 }
 
+func TestLoadDynamic5hPressureDefaults(t *testing.T) {
+	resetViperWithJWTSecret(t)
+	cfg, err := Load()
+	require.NoError(t, err)
+	require.True(t, cfg.Gateway.Dynamic5hPressure.Enabled)
+	require.Equal(t, 1.0, cfg.Gateway.Dynamic5hPressure.PeakThreshold)
+	require.Equal(t, 0.9, cfg.Gateway.Dynamic5hPressure.NormalThreshold)
+}
+
 func TestLoadDefaultMinOutputTokens(t *testing.T) {
 	resetViperWithJWTSecret(t)
 	cfg, err := Load()
@@ -2878,4 +2887,15 @@ func TestLoadSimpleModeAutoCreateDefaultGroups(t *testing.T) {
 			}
 		})
 	}
+}
+
+func TestOpenAIOverloadRecoveryBudgetDefaultAndValidation(t *testing.T) {
+	resetViperWithJWTSecret(t)
+	cfg, err := Load()
+	require.NoError(t, err)
+	require.Equal(t, 120, cfg.Gateway.OpenAIOverloadRecoveryBudgetSeconds)
+	cfg.Gateway.OpenAIOverloadRecoveryBudgetSeconds = 601
+	require.EqualError(t, cfg.Validate(), "gateway.openai_overload_recovery_budget_seconds must be between 0 and 600")
+	cfg.Gateway.OpenAIOverloadRecoveryBudgetSeconds = 0
+	require.NoError(t, cfg.Validate())
 }

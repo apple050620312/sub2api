@@ -29,6 +29,15 @@ func RegisterUserRoutes(
 		user := authenticated.Group("/user")
 		{
 			user.GET("/profile", h.User.GetProfile)
+			user.GET("/onboarding", h.ServiceCenter.GetUserOverview)
+			user.POST("/onboarding/discord/start", h.ServiceCenter.StartDiscord)
+			user.POST("/onboarding/discord/complete", h.ServiceCenter.CompleteDiscord)
+			user.POST("/onboarding/openai/start", h.ServiceCenter.StartOpenAI)
+			user.POST("/onboarding/openai/complete", h.ServiceCenter.CompleteOpenAI)
+			user.POST("/onboarding/accounts/:id/reauthorize/start", h.ServiceCenter.StartOwnedAccountReauthorization)
+			user.POST("/onboarding/accounts/:id/reauthorize/complete", h.ServiceCenter.CompleteOwnedAccountReauthorization)
+			user.PATCH("/onboarding/accounts/:id", h.ServiceCenter.SetOwnedAccountPaused)
+			user.DELETE("/onboarding/accounts/:id", h.ServiceCenter.DeleteOwnedAccount)
 			if h.MCPOAuth != nil {
 				user.GET("/mcp/config", h.MCPOAuth.ConnectionConfig)
 				user.GET("/mcp/grants", h.MCPOAuth.ListGrants)
@@ -46,6 +55,8 @@ func RegisterUserRoutes(
 			user.POST("/auth-identities/bind/start", h.User.StartIdentityBinding)
 			user.GET("/api-keys/:id/usage/daily", panelRateLimiter.Heavy(), h.Usage.GetMyAPIKeyDailyUsage)
 			user.GET("/platform-quotas", h.User.GetMyPlatformQuotas)
+			user.GET("/5h-pressure", h.User.GetDynamic5hPressure)
+			user.GET("/usage-ranking", panelRateLimiter.Heavy(), h.Usage.GetUserUsageRanking)
 
 			// 通知邮箱管理
 			notifyEmail := user.Group("/notify-email")

@@ -1,0 +1,1013 @@
+package service
+
+import (
+	"context"
+	"encoding/json"
+	"fmt"
+	"log/slog"
+	"math"
+	"sort"
+	"strings"
+	"sync"
+	"time"
+
+	"github.com/Wei-Shaw/sub2api/internal/config"
+	infraerrors "github.com/Wei-Shaw/sub2api/internal/pkg/errors"
+)
+
+type Dynamic5hPressureState string
+
+const (
+	Dynamic5hPressureNormal Dynamic5hPressureState = "normal"
+	Dynamic5hPressurePeak   Dynamic5hPressureState = "peak"
+
+	dynamic5hWindow      = 5 * time.Hour
+	dynamic5hActiveLease = 15 * time.Minute
+)
+
+var ErrDynamic5hPressureLimitExceeded = infraerrors.TooManyRequests(
+	"DYNAMIC_5H_PRESSURE_LIMIT_EXCEEDED",
+	"已达到滚动五小时限额，请等待额度恢复后重试。",
+)
+
+type Dynamic5hPressureStatus struct {
+	Enabled                    bool                   `json:"enabled"`
+	DataAvailable              bool                   `json:"data_available"`
+	Pressure                   float64                `json:"pressure"`
+	RawPressure                float64                `json:"raw_pressure"`
+	State                      Dynamic5hPressureState `json:"state"`
+	PeakActive                 bool                   `json:"peak_active"`
+	AccountCount               int                    `json:"account_count"`
+	ActiveUserCount            int64                  `json:"active_user_count"`
+	RemainingCapacity          float64                `json:"remaining_capacity"`
+	BurnRatePerHour            float64                `json:"burn_rate_per_hour"`
+	ProjectedDemand            float64                `json:"projected_demand"`
+	EvaluatedAt                time.Time              `json:"evaluated_at"`
+	Stale                      bool                   `json:"stale"`
+	CapacityRecoveringNextHour float64                `json:"capacity_recovering_next_hour"`
+	ExcludedAccountCount       int                    `json:"excluded_account_count"`
+	NextResetAt                *time.Time             `json:"next_reset_at,omitempty"`
+	PeakThreshold              float64                `json:"peak_threshold"`
+	NormalThreshold            float64                `json:"normal_threshold"`
+}
+
+type Dynamic5hUserStatus struct {
+	Enabled          bool                   `json:"enabled"`
+	State            Dynamic5hPressureState `json:"state"`
+	LimitActive      bool                   `json:"limit_active"`
+	CurrentlyLimited bool                   `json:"currently_limited"`
+	UsagePercent     float64                `json:"usage_percent"`
+	RemainingPercent float64                `json:"remaining_percent"`
+	WindowStartedAt  *time.Time             `json:"window_started_at,omitempty"`
+	RecoverAt        *time.Time             `json:"recover_at,omitempty"`
+	Exempt           bool                   `json:"exempt"`
+	WarningLevel     string                 `json:"warning_level"`
+	QuotaAvailable   bool                   `json:"quota_available"`
+	SevenDayLimitUSD float64                `json:"seven_day_limit_usd"`
+	LimitUSD         float64                `json:"limit_usd"`
+	UsageUSD         float64                `json:"usage_usd"`
+	RemainingUSD     float64                `json:"remaining_usd"`
+	LastUsedAt       *time.Time             `json:"-"`
+	Pool             *Dynamic5hPublicPool   `json:"pool,omitempty"`
+}
+
+type Dynamic5hPublicPool struct {
+	PressureStatus      Dynamic5hPressureStatus  `json:"pressure_status"`
+	Accounts            []Dynamic5hPublicAccount `json:"accounts"`
+	FiveHourUsedPercent *float64                 `json:"five_hour_used_percent,omitempty"`
+	FiveHourSampleCount int                      `json:"five_hour_sample_count"`
+	SevenDayUsedPercent *float64                 `json:"seven_day_used_percent,omitempty"`
+	SevenDaySampleCount int                      `json:"seven_day_sample_count"`
+	// UsableAccountCount 是計入號池總覽的帳號數（帳號本身可用；用滿等重置、限流、
+	// 過載、暫時不可用都算可用）。樣本數小於此值的差額為缺少可信窗口數據的帳號。
+	UsableAccountCount int `json:"usable_account_count"`
+	// FiveHourRecovery／SevenDayRecovery 依各帳號重置時間預測的可用量恢復進程。
+	FiveHourRecovery []Dynamic5hRecoveryStep `json:"five_hour_recovery,omitempty"`
+	SevenDayRecovery []Dynamic5hRecoveryStep `json:"seven_day_recovery,omitempty"`
+	// ResetCreditCount 是可用帳號剩餘的重置卡總數（已過期的不計；影子帳號與母帳號
+	// 共用卡片不重複計算）。ResetCreditAccountCount 是有重置卡資料的帳號數。
+	ResetCreditCount        int        `json:"reset_credit_count"`
+	ResetCreditAccountCount int        `json:"reset_credit_account_count"`
+	ResetCreditNextExpireAt *time.Time `json:"reset_credit_next_expire_at,omitempty"`
+	// ResetCredits 列出每張剩餘重置卡（依到期時間排序，不含帳號資訊）。
+	// 上游只回報張數、沒有逐張明細的卡片，ExpiresAt 為空並排在最後。
+	ResetCredits []Dynamic5hPublicResetCredit `json:"reset_credits,omitempty"`
+	Stale        bool                         `json:"stale"`
+	EvaluatedAt  time.Time                    `json:"evaluated_at"`
+	NextResetAt  *time.Time                   `json:"next_reset_at,omitempty"`
+}
+
+// Dynamic5hPublicResetCredit 是一張剩餘重置卡。
+type Dynamic5hPublicResetCredit struct {
+	ExpiresAt *time.Time `json:"expires_at,omitempty"`
+}
+
+// Dynamic5hRecoveryStep 是號池可用量在某個時間點因帳號窗口重置而回升後的狀態。
+type Dynamic5hRecoveryStep struct {
+	At time.Time `json:"at"`
+	// AvailablePercent 是此時間點之後的號池平均可用量（0–100）。
+	AvailablePercent float64 `json:"available_percent"`
+	// GainedPercent 是此時間點相較前一步回升的平均可用量。
+	GainedPercent float64 `json:"gained_percent"`
+	// Accounts 是此時間點重置的帳號數。
+	Accounts int `json:"accounts"`
+}
+
+type Dynamic5hPublicAccount struct {
+	Name          string     `json:"name"`
+	Platform      string     `json:"platform"`
+	Included      bool       `json:"included"`
+	Reason        string     `json:"reason"`
+	FiveHourUsed  *float64   `json:"five_hour_used_percent,omitempty"`
+	FiveHourReset *time.Time `json:"five_hour_reset_at,omitempty"`
+	SevenDayUsed  *float64   `json:"seven_day_used_percent,omitempty"`
+	SevenDayReset *time.Time `json:"seven_day_reset_at,omitempty"`
+}
+
+type Dynamic5hAdminUserStatus struct {
+	UserID int64  `json:"user_id"`
+	Email  string `json:"email"`
+	Active bool   `json:"active"`
+	Dynamic5hUserStatus
+}
+
+type Dynamic5hUserPolicy struct {
+	Exempt bool `json:"exempt"`
+}
+
+// Dynamic5hPressureThresholds are the administrator-controlled hysteresis
+// thresholds for entering and leaving peak mode. Values are pressure ratios.
+type Dynamic5hPressureThresholds struct {
+	PeakThreshold   float64 `json:"peak_threshold"`
+	NormalThreshold float64 `json:"normal_threshold"`
+}
+
+type Dynamic5hAuditLog struct {
+	ID          int64                `json:"id"`
+	UserID      int64                `json:"user_id"`
+	ActorUserID *int64               `json:"actor_user_id,omitempty"`
+	ActorEmail  string               `json:"actor_email"`
+	UserEmail   string               `json:"user_email"`
+	Action      string               `json:"action"`
+	BeforeUsage *float64             `json:"before_usage,omitempty"`
+	AfterUsage  *float64             `json:"after_usage,omitempty"`
+	OldPolicy   *Dynamic5hUserPolicy `json:"old_policy,omitempty"`
+	NewPolicy   *Dynamic5hUserPolicy `json:"new_policy,omitempty"`
+	CreatedAt   time.Time            `json:"created_at"`
+}
+
+type Dynamic5hPolicyRepository interface {
+	GetUserPolicy(context.Context, int64) (Dynamic5hUserPolicy, bool, error)
+	ListUserPolicies(context.Context) (map[int64]Dynamic5hUserPolicy, error)
+	UpsertUserPolicy(context.Context, int64, Dynamic5hUserPolicy, int64) error
+	RecordUsageReset(context.Context, int64, int64, float64, float64) error
+	ListAuditLogs(context.Context, int) ([]Dynamic5hAuditLog, error)
+}
+
+// Dynamic5hPressureSettingsRepository persists the pool pressure thresholds.
+// It is kept separate from the user policy repository so deployments that use
+// an alternative policy store can still use the built-in configuration values.
+type Dynamic5hPressureSettingsRepository interface {
+	GetDynamic5hPressureThresholds(context.Context) (Dynamic5hPressureThresholds, bool, error)
+	SetDynamic5hPressureThresholds(context.Context, Dynamic5hPressureThresholds, int64) error
+}
+
+type Dynamic5hAccountDiagnostic struct {
+	AccountID     int64      `json:"account_id"`
+	Name          string     `json:"name"`
+	Platform      string     `json:"platform"`
+	Included      bool       `json:"included"`
+	Reason        string     `json:"reason"`
+	FiveHourUsed  *float64   `json:"five_hour_used_percent,omitempty"`
+	FiveHourReset *time.Time `json:"five_hour_reset_at,omitempty"`
+	SevenDayUsed  *float64   `json:"seven_day_used_percent,omitempty"`
+	SevenDayReset *time.Time `json:"seven_day_reset_at,omitempty"`
+	RejoinAt      *time.Time `json:"rejoin_at,omitempty"`
+}
+
+type Dynamic5hAdminOverview struct {
+	Pool      Dynamic5hPressureStatus      `json:"pool"`
+	Users     []Dynamic5hAdminUserStatus   `json:"users"`
+	Accounts  []Dynamic5hAccountDiagnostic `json:"accounts"`
+	AuditLogs []Dynamic5hAuditLog          `json:"audit_logs"`
+	Metrics   Dynamic5hMetricsSnapshot     `json:"metrics"`
+}
+
+type dynamic5hAccountWindow struct {
+	used    float64
+	resetAt time.Time
+}
+
+// Dynamic5hPressureCache keeps cache technology and key layout outside the
+// service layer. Cache errors always result in fail-open enforcement.
+type Dynamic5hPressureCache interface {
+	LoadStatus(ctx context.Context) (Dynamic5hPressureStatus, bool, error)
+	StoreStatus(ctx context.Context, status Dynamic5hPressureStatus) error
+	AcquireRefreshLock(ctx context.Context, token string, ttl time.Duration) (bool, error)
+	ReleaseRefreshLock(ctx context.Context, token string) error
+}
+
+type Dynamic5hPressureService struct {
+	accountRepo  AccountRepository
+	userRepo     UserRepository
+	policyRepo   Dynamic5hPolicyRepository
+	settingsRepo Dynamic5hPressureSettingsRepository
+	quotaRepo    Subscription5hQuotaRepository
+	cache        Dynamic5hPressureCache
+	cfg          config.Dynamic5hPressureConfig
+
+	mu                 sync.RWMutex
+	status             Dynamic5hPressureStatus
+	refreshing         bool
+	lastAttempt        time.Time
+	now                func() time.Time
+	policyMu           sync.Mutex
+	policies           map[int64]Dynamic5hUserPolicy
+	policyLoadedAt     time.Time
+	policyAttemptAt    time.Time
+	thresholdMu        sync.RWMutex
+	thresholdsLoaded   bool
+	thresholdsLoadedAt time.Time
+	peakThreshold      float64
+	normalThreshold    float64
+	metrics            dynamic5hMetrics
+}
+
+func NewDynamic5hPressureService(accountRepo AccountRepository, cache Dynamic5hPressureCache, cfg *config.Config, userRepo ...UserRepository) *Dynamic5hPressureService {
+	pressureCfg := config.Dynamic5hPressureConfig{}
+	if cfg != nil {
+		pressureCfg = cfg.Gateway.Dynamic5hPressure
+	}
+	pressureCfg = normalizeDynamic5hPressureConfig(pressureCfg)
+	s := &Dynamic5hPressureService{
+		accountRepo: accountRepo, cache: cache, cfg: pressureCfg, now: time.Now,
+		peakThreshold: pressureCfg.PeakThreshold, normalThreshold: pressureCfg.NormalThreshold,
+	}
+	if len(userRepo) > 0 {
+		s.userRepo = userRepo[0]
+	}
+	s.status = Dynamic5hPressureStatus{Enabled: pressureCfg.Enabled, State: Dynamic5hPressureNormal}
+	return s
+}
+
+func ProvideDynamic5hPressureService(accountRepo AccountRepository, cache Dynamic5hPressureCache, cfg *config.Config, userRepo UserRepository, policyRepo Dynamic5hPolicyRepository) *Dynamic5hPressureService {
+	svc := NewDynamic5hPressureService(accountRepo, cache, cfg, userRepo)
+	svc.policyRepo = policyRepo
+	if settingsRepo, ok := policyRepo.(Dynamic5hPressureSettingsRepository); ok {
+		svc.settingsRepo = settingsRepo
+	}
+	svc.quotaRepo, _ = policyRepo.(Subscription5hQuotaRepository)
+	return svc
+}
+
+func normalizeDynamic5hPressureConfig(c config.Dynamic5hPressureConfig) config.Dynamic5hPressureConfig {
+	if c.RefreshIntervalSeconds <= 0 {
+		c.RefreshIntervalSeconds = 30
+	}
+	if c.PeakThreshold <= 0 {
+		c.PeakThreshold = 1.0
+	}
+	if c.NormalThreshold <= 0 || c.NormalThreshold > c.PeakThreshold {
+		c.NormalThreshold = math.Min(0.9, c.PeakThreshold*0.9)
+	}
+	if c.EWMAAlpha <= 0 || c.EWMAAlpha > 1 {
+		c.EWMAAlpha = 0.35
+	}
+	return c
+}
+
+func (s *Dynamic5hPressureService) currentPressureConfig() config.Dynamic5hPressureConfig {
+	if s == nil {
+		return config.Dynamic5hPressureConfig{}
+	}
+	s.thresholdMu.RLock()
+	peak, normal := s.peakThreshold, s.normalThreshold
+	s.thresholdMu.RUnlock()
+	c := s.cfg
+	if peak > 0 {
+		c.PeakThreshold = peak
+	}
+	if normal > 0 {
+		c.NormalThreshold = normal
+	}
+	return normalizeDynamic5hPressureConfig(c)
+}
+
+func validateDynamic5hPressureThresholds(thresholds Dynamic5hPressureThresholds) error {
+	if math.IsNaN(thresholds.PeakThreshold) || math.IsInf(thresholds.PeakThreshold, 0) ||
+		math.IsNaN(thresholds.NormalThreshold) || math.IsInf(thresholds.NormalThreshold, 0) ||
+		thresholds.NormalThreshold <= 0 || thresholds.PeakThreshold <= 0 ||
+		thresholds.NormalThreshold > thresholds.PeakThreshold {
+		return fmt.Errorf("dynamic 5h thresholds must satisfy 0 < normal_threshold <= peak_threshold")
+	}
+	return nil
+}
+
+func (s *Dynamic5hPressureService) loadPersistedPressureThresholds(ctx context.Context) error {
+	if s == nil || s.settingsRepo == nil {
+		return nil
+	}
+	s.thresholdMu.Lock()
+	if s.thresholdsLoaded && s.now().Sub(s.thresholdsLoadedAt) >= 0 && s.now().Sub(s.thresholdsLoadedAt) < 30*time.Second {
+		s.thresholdMu.Unlock()
+		return nil
+	}
+	thresholds, found, err := s.settingsRepo.GetDynamic5hPressureThresholds(ctx)
+	if err != nil {
+		s.thresholdMu.Unlock()
+		return err
+	}
+	if found && validateDynamic5hPressureThresholds(thresholds) == nil {
+		s.peakThreshold = thresholds.PeakThreshold
+		s.normalThreshold = thresholds.NormalThreshold
+	}
+	s.thresholdsLoaded = true
+	s.thresholdsLoadedAt = s.now()
+	s.thresholdMu.Unlock()
+	return nil
+}
+
+// AdminPressureConfig returns the effective thresholds used by the pressure
+// state machine. Persisted values take precedence over YAML defaults.
+func (s *Dynamic5hPressureService) AdminPressureConfig(ctx context.Context) Dynamic5hPressureThresholds {
+	if s == nil {
+		return Dynamic5hPressureThresholds{}
+	}
+	_ = s.loadPersistedPressureThresholds(ctx)
+	c := s.currentPressureConfig()
+	return Dynamic5hPressureThresholds{PeakThreshold: c.PeakThreshold, NormalThreshold: c.NormalThreshold}
+}
+
+// SetAdminPressureConfig validates and persists new pressure thresholds before
+// making them active in this process.
+func (s *Dynamic5hPressureService) SetAdminPressureConfig(ctx context.Context, thresholds Dynamic5hPressureThresholds, actorID int64) error {
+	if s == nil {
+		return fmt.Errorf("dynamic 5h pressure service unavailable")
+	}
+	if err := validateDynamic5hPressureThresholds(thresholds); err != nil {
+		return err
+	}
+	if s.settingsRepo != nil {
+		if err := s.settingsRepo.SetDynamic5hPressureThresholds(ctx, thresholds, actorID); err != nil {
+			return err
+		}
+	}
+	s.thresholdMu.Lock()
+	s.peakThreshold = thresholds.PeakThreshold
+	s.normalThreshold = thresholds.NormalThreshold
+	s.thresholdsLoaded = true
+	s.thresholdsLoadedAt = s.now()
+	s.thresholdMu.Unlock()
+	return nil
+}
+
+func (s *Dynamic5hPressureService) MaybeRefresh() {
+	if s == nil || !s.cfg.Enabled || s.accountRepo == nil {
+		return
+	}
+	now := s.now()
+	s.mu.Lock()
+	if s.refreshing || now.Sub(s.lastAttempt) < time.Duration(s.cfg.RefreshIntervalSeconds)*time.Second {
+		s.mu.Unlock()
+		return
+	}
+	s.refreshing = true
+	s.lastAttempt = now
+	s.mu.Unlock()
+	go func() {
+		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+		defer cancel()
+		if _, err := s.Refresh(ctx); err != nil {
+			slog.Warn("dynamic 5h pressure refresh failed; retaining last-good state", "error", err)
+		}
+		s.mu.Lock()
+		s.refreshing = false
+		s.mu.Unlock()
+	}()
+}
+
+func (s *Dynamic5hPressureService) Refresh(ctx context.Context) (Dynamic5hPressureStatus, error) {
+	if s == nil {
+		return Dynamic5hPressureStatus{State: Dynamic5hPressureNormal}, nil
+	}
+	if err := s.loadPersistedPressureThresholds(ctx); err != nil {
+		slog.Warn("dynamic 5h pressure thresholds could not be loaded; using current values", "error", err)
+	}
+	pressureCfg := s.currentPressureConfig()
+	if !pressureCfg.Enabled {
+		status := Dynamic5hPressureStatus{State: Dynamic5hPressureNormal, EvaluatedAt: s.now().UTC()}
+		s.storeStatus(ctx, status)
+		return status, nil
+	}
+	if s.accountRepo == nil {
+		return s.cachedStatus(), nil
+	}
+	lockToken, acquired := s.acquireRefreshLock(ctx)
+	if !acquired {
+		return s.loadStatus(ctx), nil
+	}
+	defer s.releaseRefreshLock(context.Background(), lockToken)
+	accounts, err := s.accountRepo.ListActive(ctx)
+	if err != nil {
+		s.metrics.refreshFailures.Add(1)
+		return s.cachedStatus(), err
+	}
+	now := s.now().UTC()
+	windows := make([]dynamic5hAccountWindow, 0, len(accounts))
+	var recoveringNextHour float64
+	var nextResetAt *time.Time
+	for i := range accounts {
+		if w, ok := dynamic5hWindowForAccount(&accounts[i], now); ok {
+			windows = append(windows, w)
+			if w.resetAt.Sub(now) <= time.Hour {
+				recoveringNextHour += w.used
+			}
+			if nextResetAt == nil || w.resetAt.Before(*nextResetAt) {
+				reset := w.resetAt
+				nextResetAt = &reset
+			}
+		}
+	}
+	raw, remaining, burnPerHour, projected := calculateDynamic5hPressure(windows, now)
+	previous := s.loadStatus(ctx)
+	pressure := raw
+	if previous.DataAvailable {
+		pressure = pressureCfg.EWMAAlpha*raw + (1-pressureCfg.EWMAAlpha)*previous.Pressure
+	}
+	if math.IsNaN(pressure) || math.IsInf(pressure, 0) {
+		pressure = 0
+	}
+	pressure = math.Min(100, pressure)
+	state := nextDynamic5hPressureState(previous.State, pressure, len(windows) > 0, pressureCfg)
+	status := Dynamic5hPressureStatus{
+		Enabled: true, DataAvailable: len(windows) > 0,
+		Pressure: pressure, RawPressure: raw, State: state, PeakActive: state == Dynamic5hPressurePeak,
+		AccountCount: len(windows), RemainingCapacity: remaining,
+		BurnRatePerHour: burnPerHour, ProjectedDemand: projected,
+		EvaluatedAt:                now,
+		CapacityRecoveringNextHour: recoveringNextHour, ExcludedAccountCount: len(accounts) - len(windows), NextResetAt: nextResetAt,
+		PeakThreshold: pressureCfg.PeakThreshold, NormalThreshold: pressureCfg.NormalThreshold,
+	}
+	s.storeStatus(ctx, status)
+	return status, nil
+}
+
+func calculateDynamic5hPressure(windows []dynamic5hAccountWindow, now time.Time) (pressure, remaining, burnPerHour, projected float64) {
+	type resetEvent struct{ afterHours, restored float64 }
+	events := make([]resetEvent, 0, len(windows))
+	for _, w := range windows {
+		u := math.Max(0, math.Min(1, w.used))
+		remainingHours := math.Min(dynamic5hWindow.Hours(), w.resetAt.Sub(now).Hours())
+		if remainingHours <= 0 {
+			continue
+		}
+		elapsed := math.Max(5.0/60.0, dynamic5hWindow.Hours()-remainingHours)
+		accountBurn := u / elapsed
+		remaining += 1 - u
+		burnPerHour += accountBurn
+		events = append(events, resetEvent{afterHours: remainingHours, restored: u})
+	}
+	projected = burnPerHour * dynamic5hWindow.Hours()
+	effectiveRemaining := remaining
+	// Process reset events in time order. A reset restores the consumed part of
+	// that account, but only capacity that forecast demand can actually use in
+	// the remaining horizon is credited. This avoids both extremes: treating a
+	// near reset as zero capacity, or counting a full fresh window that arrives
+	// moments before the forecast ends.
+	sort.Slice(events, func(i, j int) bool { return events[i].afterHours > events[j].afterHours })
+	cumulativeRestored, usefulRecovery := 0.0, 0.0
+	for _, event := range events {
+		cumulativeRestored += event.restored
+		futureDemand := burnPerHour * math.Max(0, dynamic5hWindow.Hours()-event.afterHours)
+		usefulRecovery = math.Min(cumulativeRestored, futureDemand)
+	}
+	effectiveRemaining += usefulRecovery
+	if effectiveRemaining <= 0 {
+		if projected > 0 {
+			return 100, remaining, burnPerHour, projected
+		}
+		return 0, remaining, burnPerHour, projected
+	}
+	return projected / effectiveRemaining, remaining, burnPerHour, projected
+}
+
+func nextDynamic5hPressureState(previous Dynamic5hPressureState, pressure float64, available bool, c config.Dynamic5hPressureConfig) Dynamic5hPressureState {
+	if !available {
+		return Dynamic5hPressureNormal
+	}
+	if previous == Dynamic5hPressurePeak {
+		if pressure < c.NormalThreshold {
+			return Dynamic5hPressureNormal
+		}
+		return Dynamic5hPressurePeak
+	}
+	if pressure >= c.PeakThreshold {
+		return Dynamic5hPressurePeak
+	}
+	return Dynamic5hPressureNormal
+}
+
+func dynamic5hWindowForAccount(a *Account, now time.Time) (dynamic5hAccountWindow, bool) {
+	if !dynamic5hAccountAvailable(a, now) {
+		return dynamic5hAccountWindow{}, false
+	}
+	return dynamic5hWindowDataForAccount(a, now)
+}
+
+func dynamic5hWindowDataForAccount(a *Account, now time.Time) (dynamic5hAccountWindow, bool) {
+	if a == nil {
+		return dynamic5hAccountWindow{}, false
+	}
+	platform := strings.ToLower(strings.TrimSpace(a.Platform))
+	if platform != PlatformOpenAI {
+		return dynamic5hAccountWindow{}, false
+	}
+	switch platform {
+	case PlatformOpenAI:
+		if !openAICodexSnapshotIdentityTrusted(a) {
+			return dynamic5hAccountWindow{}, false
+		}
+		used, ok := resolveAccountExtraNumber(a.Extra, "codex_5h_used_percent")
+		resetAt, hasReset := openAICodexWindowResetAt(a.Extra, "5h")
+		if !ok || !hasReset {
+			return dynamic5hAccountWindow{}, false
+		}
+		if !resetAt.After(now) {
+			// A rolling window that reset before the account was used again is a
+			// fresh idle window. The synthetic deadline is internal forecasting
+			// state; the real next reset starts with the account's next use.
+			return dynamic5hAccountWindow{used: 0, resetAt: now.Add(dynamic5hWindow)}, true
+		}
+		return dynamic5hAccountWindow{used: used / 100, resetAt: resetAt}, true
+	default:
+		return dynamic5hAccountWindow{}, false
+	}
+}
+
+func dynamic5hAccountQuotaEligible(a *Account, now time.Time) bool {
+	if a == nil || !a.Schedulable || !a.IsActive() {
+		return false
+	}
+	if a.AutoPauseOnExpired && a.ExpiresAt != nil && !now.Before(*a.ExpiresAt) {
+		return false
+	}
+	if a.IsAPIKeyOrBedrock() && a.IsQuotaExceeded() {
+		return false
+	}
+	platform := strings.ToLower(strings.TrimSpace(a.Platform))
+	if platform != PlatformOpenAI {
+		return false
+	}
+	var usedKeys, resetKeys []string
+	switch platform {
+	case PlatformOpenAI:
+		usedKeys = []string{"codex_7d_used_percent"}
+		resetKeys = []string{"codex_7d_reset_at"}
+	}
+	for i, key := range usedKeys {
+		used, ok := resolveAccountExtraNumber(a.Extra, key)
+		if !ok {
+			continue
+		}
+		reset := parseSchedulingResetAt(a.Extra[resetKeys[i]])
+		if used >= 100 && (reset == nil || reset.After(now)) {
+			return false
+		}
+	}
+	return true
+}
+
+func dynamic5hAccountAvailable(a *Account, now time.Time) bool {
+	if !dynamic5hAccountQuotaEligible(a, now) {
+		return false
+	}
+	if (a.OverloadUntil != nil && now.Before(*a.OverloadUntil)) ||
+		(a.RateLimitResetAt != nil && now.Before(*a.RateLimitResetAt)) ||
+		(a.TempUnschedulableUntil != nil && now.Before(*a.TempUnschedulableUntil)) {
+		return false
+	}
+	return true
+}
+
+func (s *Dynamic5hPressureService) AdminStatus(ctx context.Context, refresh bool) Dynamic5hPressureStatus {
+	if s == nil {
+		return Dynamic5hPressureStatus{State: Dynamic5hPressureNormal}
+	}
+	if refresh {
+		if status, err := s.Refresh(ctx); err == nil {
+			return s.usableStatus(status)
+		}
+	} else {
+		s.MaybeRefresh()
+	}
+	return s.loadStatus(ctx)
+}
+
+func (s *Dynamic5hPressureService) PublicUserStatus(ctx context.Context, userID int64) (Dynamic5hUserStatus, error) {
+	result, err := s.subscriptionQuotaUserStatus(ctx, userID)
+	if err != nil {
+		return result, err
+	}
+	pressure := s.AdminStatus(ctx, false)
+	result.Pool = &Dynamic5hPublicPool{PressureStatus: pressure, Accounts: []Dynamic5hPublicAccount{}, Stale: pressure.Stale, EvaluatedAt: pressure.EvaluatedAt, NextResetAt: pressure.NextResetAt}
+	if s.accountRepo != nil {
+		accounts, err := s.accountRepo.ListAllWithFilters(ctx, "", "", "", "", 0, "")
+		if err != nil {
+			return result, err
+		}
+		summary := dynamic5hPublicPoolSummaryFor(accounts, s.now().UTC())
+		result.Pool.FiveHourUsedPercent, result.Pool.FiveHourSampleCount = summary.fiveHour.used, summary.fiveHour.count
+		result.Pool.SevenDayUsedPercent, result.Pool.SevenDaySampleCount = summary.sevenDay.used, summary.sevenDay.count
+		result.Pool.FiveHourRecovery, result.Pool.SevenDayRecovery = summary.fiveHour.recovery, summary.sevenDay.recovery
+		result.Pool.UsableAccountCount = summary.usable
+		result.Pool.ResetCreditCount = summary.resetCredits.count
+		result.Pool.ResetCreditAccountCount = summary.resetCredits.accounts
+		result.Pool.ResetCreditNextExpireAt = summary.resetCredits.nextExpireAt
+		result.Pool.ResetCredits = summary.resetCredits.cards
+		// 一般使用者的號池總覽只顯示整體用量與恢復預測，不回傳個別帳號
+		// （名稱、狀態、窗口數據）；Accounts 保持空陣列以相容舊前端。
+	}
+	return result, nil
+}
+
+// dynamic5hPublicRecoverySteps 是每個窗口回傳的恢復進程步數上限。
+const dynamic5hPublicRecoverySteps = 6
+
+type dynamic5hPublicWindowSummary struct {
+	used     *float64
+	count    int
+	recovery []Dynamic5hRecoveryStep
+}
+
+type dynamic5hPublicPoolSummary struct {
+	usable       int
+	fiveHour     dynamic5hPublicWindowSummary
+	sevenDay     dynamic5hPublicWindowSummary
+	resetCredits dynamic5hPublicResetCredits
+}
+
+type dynamic5hPublicResetCredits struct {
+	count        int
+	accounts     int
+	nextExpireAt *time.Time
+	cards        []Dynamic5hPublicResetCredit
+}
+
+// dynamic5hPublicAccountResetCreditCards 回傳帳號未過期的每張重置卡。
+func dynamic5hPublicAccountResetCreditCards(a *Account, now time.Time) (cards []Dynamic5hPublicResetCredit, ok bool) {
+	if a == nil || a.Extra == nil {
+		return nil, false
+	}
+	raw, exists := a.Extra[openaiQuotaResetCreditsKey]
+	if !exists || raw == nil {
+		return nil, false
+	}
+	encoded, err := json.Marshal(raw)
+	if err != nil {
+		return nil, false
+	}
+	var snapshot OpenAIRateLimitResetCredits
+	if err := json.Unmarshal(encoded, &snapshot); err != nil {
+		return nil, false
+	}
+	if len(snapshot.Credits) == 0 {
+		for i := 0; i < snapshot.AvailableCount; i++ {
+			cards = append(cards, Dynamic5hPublicResetCredit{})
+		}
+		return cards, true
+	}
+	for _, credit := range snapshot.Credits {
+		expires := strings.TrimSpace(credit.ExpiresAt)
+		at, err := time.Parse(time.RFC3339, expires)
+		if expires == "" || err != nil {
+			cards = append(cards, Dynamic5hPublicResetCredit{})
+			continue
+		}
+		if !at.After(now) {
+			continue
+		}
+		value := at
+		cards = append(cards, Dynamic5hPublicResetCredit{ExpiresAt: &value})
+	}
+	return cards, true
+}
+
+type dynamic5hPublicWindowSample struct {
+	used    float64
+	resetAt *time.Time
+}
+
+// dynamic5hPublicAccountUsable 判斷帳號本身是否可用（號池總覽的計入條件）。
+// 額度用滿等待重置、上游限流、過載或暫時不可調度都屬於「可用但暫時沒有餘量」，
+// 會以實際用量計入；只排除停用、未參與調度、授權到期、本地額度上限與非 OpenAI 帳號。
+// 此函式只用於顯示，不影響尖峰判斷使用的 dynamic5hAccountAvailable。
+func dynamic5hPublicAccountUsable(a *Account, now time.Time) bool {
+	if a == nil || !a.Schedulable || !a.IsActive() {
+		return false
+	}
+	if a.AutoPauseOnExpired && a.ExpiresAt != nil && !now.Before(*a.ExpiresAt) {
+		return false
+	}
+	if a.IsAPIKeyOrBedrock() && a.IsQuotaExceeded() {
+		return false
+	}
+	return strings.ToLower(strings.TrimSpace(a.Platform)) == PlatformOpenAI
+}
+
+func dynamic5hPublicFiveHourSample(a *Account, now time.Time) (dynamic5hPublicWindowSample, bool) {
+	window, ok := dynamic5hWindowDataForAccount(a, now)
+	if !ok || !finitePercent(window.used*100) {
+		return dynamic5hPublicWindowSample{}, false
+	}
+	sample := dynamic5hPublicWindowSample{used: clampPercent(window.used * 100)}
+	if sample.used > 0 && window.resetAt.After(now) {
+		resetAt := window.resetAt
+		sample.resetAt = &resetAt
+	}
+	return sample, true
+}
+
+func dynamic5hPublicSevenDaySample(a *Account, now time.Time) (dynamic5hPublicWindowSample, bool) {
+	if !openAICodexSnapshotIdentityTrusted(a) {
+		return dynamic5hPublicWindowSample{}, false
+	}
+	used, ok := resolveAccountExtraNumber(a.Extra, "codex_7d_used_percent")
+	if !ok || !finitePercent(used) {
+		return dynamic5hPublicWindowSample{}, false
+	}
+	reset := parseSchedulingResetAt(a.Extra["codex_7d_reset_at"])
+	if reset != nil && !reset.After(now) {
+		// 已到重置時間：視為新的空閒窗口。
+		return dynamic5hPublicWindowSample{used: 0}, true
+	}
+	sample := dynamic5hPublicWindowSample{used: clampPercent(used)}
+	if sample.used > 0 && reset != nil {
+		sample.resetAt = reset
+	}
+	return sample, true
+}
+
+func dynamic5hPublicPoolSummaryFor(accounts []Account, now time.Time) dynamic5hPublicPoolSummary {
+	var summary dynamic5hPublicPoolSummary
+	var fiveHour, sevenDay []dynamic5hPublicWindowSample
+	for index := range accounts {
+		account := &accounts[index]
+		if !dynamic5hPublicAccountUsable(account, now) {
+			continue
+		}
+		summary.usable++
+		if !account.IsShadow() {
+			if cards, ok := dynamic5hPublicAccountResetCreditCards(account, now); ok {
+				summary.resetCredits.count += len(cards)
+				summary.resetCredits.accounts++
+				summary.resetCredits.cards = append(summary.resetCredits.cards, cards...)
+				for _, card := range cards {
+					if card.ExpiresAt != nil && (summary.resetCredits.nextExpireAt == nil || card.ExpiresAt.Before(*summary.resetCredits.nextExpireAt)) {
+						summary.resetCredits.nextExpireAt = card.ExpiresAt
+					}
+				}
+			}
+		}
+		sevenDaySample, hasSevenDay := dynamic5hPublicSevenDaySample(account, now)
+		if hasSevenDay {
+			sevenDay = append(sevenDay, sevenDaySample)
+		}
+		if sample, ok := dynamic5hPublicFiveHourSample(account, now); ok {
+			// 7 天額度已用滿時，即使 5 小時窗口是空的也無法使用：5 小時視為用滿，
+			// 並在 7 天重置時才恢復（沒有重置時間則不列入恢復預測）。
+			if hasSevenDay && sevenDaySample.used >= 100 {
+				sample.used = 100
+				sample.resetAt = sevenDaySample.resetAt
+			}
+			fiveHour = append(fiveHour, sample)
+		}
+	}
+	sort.SliceStable(summary.resetCredits.cards, func(i, j int) bool {
+		a, b := summary.resetCredits.cards[i].ExpiresAt, summary.resetCredits.cards[j].ExpiresAt
+		switch {
+		case a == nil:
+			return false
+		case b == nil:
+			return true
+		default:
+			return a.Before(*b)
+		}
+	})
+	summary.fiveHour = dynamic5hSummarizePublicWindow(fiveHour)
+	summary.sevenDay = dynamic5hSummarizePublicWindow(sevenDay)
+	return summary
+}
+
+// dynamic5hSummarizePublicWindow 計算平均用量，並依各帳號重置時間推算平均可用量的
+// 回升進程：某帳號重置時，其用量歸零，號池平均可用量增加 used/N。同一分鐘內的
+// 重置合併為一步，最多回傳 dynamic5hPublicRecoverySteps 步。
+func dynamic5hSummarizePublicWindow(samples []dynamic5hPublicWindowSample) dynamic5hPublicWindowSummary {
+	out := dynamic5hPublicWindowSummary{count: len(samples)}
+	if len(samples) == 0 {
+		return out
+	}
+	n := float64(len(samples))
+	var total float64
+	type event struct {
+		at    time.Time
+		delta float64
+	}
+	events := make([]event, 0, len(samples))
+	for _, sample := range samples {
+		total += sample.used
+		if sample.resetAt != nil && sample.used > 0 {
+			events = append(events, event{at: sample.resetAt.Truncate(time.Minute), delta: sample.used / n})
+		}
+	}
+	avg := total / n
+	out.used = &avg
+	sort.Slice(events, func(i, j int) bool { return events[i].at.Before(events[j].at) })
+	available := 100 - avg
+	for _, e := range events {
+		if last := len(out.recovery) - 1; last >= 0 && out.recovery[last].At.Equal(e.at) {
+			out.recovery[last].GainedPercent += e.delta
+			available += e.delta
+			out.recovery[last].AvailablePercent = clampPercent(available)
+			out.recovery[last].Accounts++
+			continue
+		}
+		if len(out.recovery) >= dynamic5hPublicRecoverySteps {
+			break
+		}
+		available += e.delta
+		out.recovery = append(out.recovery, Dynamic5hRecoveryStep{At: e.at, AvailablePercent: clampPercent(available), GainedPercent: e.delta, Accounts: 1})
+	}
+	return out
+}
+
+func finitePercent(value float64) bool {
+	return !math.IsNaN(value) && !math.IsInf(value, 0)
+}
+
+func clampPercent(value float64) float64 {
+	return math.Max(0, math.Min(100, value))
+}
+
+func (s *Dynamic5hPressureService) AdminOverview(ctx context.Context) Dynamic5hAdminOverview {
+	return s.subscriptionQuotaAdminOverview(ctx)
+}
+
+func dynamic5hAccountDiagnostic(a *Account, now time.Time) Dynamic5hAccountDiagnostic {
+	d := Dynamic5hAccountDiagnostic{AccountID: a.ID, Name: a.Name, Platform: a.Platform}
+	platform := strings.ToLower(strings.TrimSpace(a.Platform))
+	if platform != PlatformOpenAI {
+		d.Reason = "unsupported_platform"
+		return d
+	}
+	var fiveUsedKey, fiveResetKey, sevenUsedKey, sevenResetKey string
+	openAIFiveHourReset := false
+	switch platform {
+	case PlatformOpenAI:
+		fiveUsedKey, fiveResetKey, sevenUsedKey, sevenResetKey = "codex_5h_used_percent", "codex_5h_reset_at", "codex_7d_used_percent", "codex_7d_reset_at"
+	default:
+		d.Reason = "unsupported_platform"
+		return d
+	}
+	if value, ok := resolveAccountExtraNumber(a.Extra, fiveUsedKey); ok {
+		d.FiveHourUsed = &value
+	}
+	switch platform {
+	case PlatformOpenAI:
+		if resetAt, ok := openAICodexWindowResetAt(a.Extra, "5h"); ok {
+			d.FiveHourReset = &resetAt
+			openAIFiveHourReset = !resetAt.After(now)
+		}
+	default:
+		d.FiveHourReset = parseSchedulingResetAt(a.Extra[fiveResetKey])
+	}
+	if openAIFiveHourReset && d.FiveHourUsed != nil {
+		zero := 0.0
+		d.FiveHourUsed = &zero
+		// Until the account is used again there is no real rolling-window
+		// deadline to present to an administrator.
+		d.FiveHourReset = nil
+	}
+	if value, ok := resolveAccountExtraNumber(a.Extra, sevenUsedKey); ok {
+		d.SevenDayUsed = &value
+	}
+	d.SevenDayReset = parseSchedulingResetAt(a.Extra[sevenResetKey])
+	switch {
+	case !a.IsActive():
+		d.Reason = "disabled"
+	case !a.Schedulable:
+		d.Reason = "unschedulable"
+	case a.AutoPauseOnExpired && a.ExpiresAt != nil && !now.Before(*a.ExpiresAt):
+		d.Reason = "credential_expired"
+	case a.RateLimitResetAt != nil && now.Before(*a.RateLimitResetAt):
+		d.Reason = "rate_limited"
+		d.RejoinAt = a.RateLimitResetAt
+	case a.OverloadUntil != nil && now.Before(*a.OverloadUntil):
+		d.Reason = "overloaded"
+		d.RejoinAt = a.OverloadUntil
+	case a.TempUnschedulableUntil != nil && now.Before(*a.TempUnschedulableUntil):
+		d.Reason = "temporarily_unavailable"
+		d.RejoinAt = a.TempUnschedulableUntil
+	case d.SevenDayUsed != nil && *d.SevenDayUsed >= 100 && (d.SevenDayReset == nil || d.SevenDayReset.After(now)):
+		d.Reason = "seven_day_exhausted"
+		d.RejoinAt = d.SevenDayReset
+	case platform == PlatformOpenAI && !openAICodexSnapshotIdentityTrusted(a):
+		d.Reason = "identity_mismatch"
+	case openAIFiveHourReset && d.FiveHourUsed != nil:
+		d.Included = true
+		d.Reason = "included"
+	case d.FiveHourUsed == nil || d.FiveHourReset == nil:
+		d.Reason = "snapshot_missing"
+	case !d.FiveHourReset.After(now):
+		d.Reason = "snapshot_expired"
+		d.RejoinAt = d.FiveHourReset
+	default:
+		d.Included = true
+		d.Reason = "included"
+	}
+	return d
+}
+
+func (s *Dynamic5hPressureService) CheckUser(ctx context.Context, userID int64, _ ...string) error {
+	if s == nil || s.quotaRepo == nil {
+		return nil
+	}
+	return s.checkSubscriptionQuota(ctx, userID)
+}
+
+func (s *Dynamic5hPressureService) SetUserPolicy(ctx context.Context, userID int64, policy Dynamic5hUserPolicy, actorIDs ...int64) error {
+	if userID <= 0 {
+		return fmt.Errorf("invalid user id")
+	}
+	if s.policyRepo == nil {
+		return fmt.Errorf("five-hour policy repository unavailable")
+	}
+	var actorID int64
+	if len(actorIDs) > 0 {
+		actorID = actorIDs[0]
+	}
+	if err := s.policyRepo.UpsertUserPolicy(ctx, userID, policy, actorID); err != nil {
+		return err
+	}
+	s.policyMu.Lock()
+	s.policyLoadedAt, s.policyAttemptAt, s.policies = time.Time{}, time.Time{}, nil
+	s.policyMu.Unlock()
+	return nil
+}
+
+func (s *Dynamic5hPressureService) ResetUserUsage(ctx context.Context, userID int64, actorIDs ...int64) error {
+	var actorID int64
+	if len(actorIDs) > 0 {
+		actorID = actorIDs[0]
+	}
+	return s.resetSubscriptionQuota(ctx, userID, actorID)
+}
+
+func (s *Dynamic5hPressureService) cachedStatus() Dynamic5hPressureStatus {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	return s.status
+}
+
+func (s *Dynamic5hPressureService) loadStatus(ctx context.Context) Dynamic5hPressureStatus {
+	if s.cache != nil {
+		status, found, err := s.cache.LoadStatus(ctx)
+		if err != nil {
+			s.metrics.statusReadFailures.Add(1)
+		}
+		if err == nil && found {
+			s.mu.Lock()
+			s.status = status
+			s.mu.Unlock()
+			return s.usableStatus(status)
+		}
+	}
+	return s.usableStatus(s.cachedStatus())
+}
+
+func (s *Dynamic5hPressureService) storeStatus(ctx context.Context, status Dynamic5hPressureStatus) {
+	s.mu.Lock()
+	s.status = status
+	s.mu.Unlock()
+	if s.cache != nil {
+		if err := s.cache.StoreStatus(ctx, status); err != nil {
+			s.metrics.statusWriteFailures.Add(1)
+			slog.Warn("dynamic 5h pressure status persistence failed", "error", err)
+		}
+	}
+}
+
+func (s *Dynamic5hPressureService) acquireRefreshLock(ctx context.Context) (string, bool) {
+	if s.cache == nil {
+		return "", true
+	}
+	token := fmt.Sprintf("%d", s.now().UnixNano())
+	ok, err := s.cache.AcquireRefreshLock(ctx, token, 15*time.Second)
+	return token, err == nil && ok
+}
+
+func (s *Dynamic5hPressureService) releaseRefreshLock(ctx context.Context, token string) {
+	if s.cache == nil || token == "" {
+		return
+	}
+	_ = s.cache.ReleaseRefreshLock(ctx, token)
+}

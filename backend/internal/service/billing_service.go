@@ -644,9 +644,20 @@ func (s *BillingService) initFallbackPricing() {
 		LongContextInputMultiplier:         2,
 		LongContextOutputMultiplier:        1.5,
 	}
-	// GPT-6.3 Astra shares the static token rates of 6.2 Astra ($8/$40 per 1M).
-	// Request-specific tier policies are applied to a copy after resolving the model.
-	s.fallbackPrices["gpt-6.3-astra"] = s.fallbackPrices["gpt-6.2-astra"]
+	s.fallbackPrices["gpt-6.3-astra"] = &ModelPricing{
+		InputPricePerToken:                 gpt63AstraInputPrice,
+		InputPricePerTokenPriority:         gpt63AstraInputPrice * 2,
+		OutputPricePerToken:                gpt63AstraOutputPrice,
+		OutputPricePerTokenPriority:        gpt63AstraOutputPrice * 2,
+		CacheCreationPricePerToken:         gpt63AstraCacheCreationPrice,
+		CacheCreationPricePerTokenPriority: gpt63AstraCacheCreationPrice * 2,
+		CacheReadPricePerToken:             gpt63AstraCacheReadPrice,
+		CacheReadPricePerTokenPriority:     gpt63AstraCacheReadPrice * 2,
+		CacheCreationPriceExplicit:         true,
+		LongContextInputThreshold:          272_000,
+		LongContextInputMultiplier:         2,
+		LongContextOutputMultiplier:        1.5,
+	}
 	s.fallbackPrices["gpt-6.1-sol"] = &ModelPricing{
 		InputPricePerToken:                 2e-6,
 		InputPricePerTokenPriority:         4e-6,
@@ -1746,7 +1757,7 @@ func (s *BillingService) getModelPricingAtOnce(model string, pricingAt time.Time
 				InputPricePerTokenPriority:         litellmPricing.InputCostPerTokenPriority,
 				OutputPricePerToken:                litellmPricing.OutputCostPerToken,
 				OutputPricePerTokenPriority:        litellmPricing.OutputCostPerTokenPriority,
-				CacheCreationPriceExplicit:         (openai.IsGPT6SolOrLunaModelSpelling(model) || openai.IsGPT61SolModelSpelling(model) || openai.IsGPT61TerraModelSpelling(model) || openai.GPT62ModelID(model) != "" || openai.GPT63ModelID(model) != "") && litellmPricing.CacheCreationInputTokenCostExplicit,
+				CacheCreationPriceExplicit:         (openai.IsGPT6SolOrLunaModelSpelling(model) || openai.IsGPT61SolModelSpelling(model) || openai.IsGPT61TerraModelSpelling(model) || openai.GPT62ModelID(model) != "" || gpt63AstraPricingModelID(model) != "") && litellmPricing.CacheCreationInputTokenCostExplicit,
 				CacheCreationPricePerToken:         litellmPricing.CacheCreationInputTokenCost,
 				CacheCreationPricePerTokenPriority: litellmPricing.CacheCreationInputTokenCostPriority,
 				CacheReadPricePerToken:             litellmPricing.CacheReadInputTokenCost,
@@ -1770,6 +1781,9 @@ func (s *BillingService) getModelPricingAtOnce(model string, pricingAt time.Time
 	var fallback *ModelPricing
 	if identifiedOnly {
 		fallback = s.fallbackPrices[model]
+		if base := openai.GPT63ModelID(model); base != "" {
+			fallback = s.fallbackPrices[base]
+		}
 	} else {
 		fallback = s.getFallbackPricing(model)
 	}
@@ -2307,6 +2321,9 @@ func (s *BillingService) applyModelSpecificPricingPolicyEx(model string, pricing
 		return &cloned
 	}
 	normalized := normalizeKnownOpenAICodexModel(model)
+	if astra := gpt63AstraPricingModelID(model); astra != "" {
+		normalized = astra
+	}
 	usesCacheWritePremium := isOpenAIGPT56Model(normalized) || isOpenAIGPT6AstraModel(normalized) || (openai.IsGPT6SolOrLunaModelSpelling(normalized) || openai.IsGPT61SolModelSpelling(normalized) || openai.IsGPT61TerraModelSpelling(normalized) || openai.GPT62ModelID(normalized) != "" || openai.GPT63ModelID(normalized) != "")
 	needsCacheCreationPolicy := usesCacheWritePremium && !pricing.CacheCreationPriceExplicit && (pricing.CacheCreationPricePerToken <= 0 ||
 		(pricing.InputPricePerTokenPriority > 0 && pricing.CacheCreationPricePerTokenPriority <= 0))

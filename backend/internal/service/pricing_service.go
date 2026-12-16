@@ -109,6 +109,24 @@ var (
 		Mode:                                "chat",
 		SupportsPromptCaching:               true,
 	}
+	openAIGPT63AstraFallbackPricing = &LiteLLMModelPricing{
+		InputCostPerToken:                   gpt63AstraInputPrice,
+		InputCostPerTokenPriority:           gpt63AstraInputPrice * 2,
+		OutputCostPerToken:                  gpt63AstraOutputPrice,
+		OutputCostPerTokenPriority:          gpt63AstraOutputPrice * 2,
+		CacheCreationInputTokenCost:         gpt63AstraCacheCreationPrice,
+		CacheCreationInputTokenCostExplicit: true,
+		CacheCreationInputTokenCostPriority: gpt63AstraCacheCreationPrice * 2,
+		CacheReadInputTokenCost:             gpt63AstraCacheReadPrice,
+		CacheReadInputTokenCostPriority:     gpt63AstraCacheReadPrice * 2,
+		LongContextInputTokenThreshold:      272_000,
+		LongContextInputCostMultiplier:      2,
+		LongContextOutputCostMultiplier:     1.5,
+		SupportsServiceTier:                 true,
+		LiteLLMProvider:                     "openai",
+		Mode:                                "chat",
+		SupportsPromptCaching:               true,
+	}
 	openAIGPT61SolFallbackPricing = &LiteLLMModelPricing{
 		InputCostPerToken:                   2e-6,
 		InputCostPerTokenPriority:           4e-6,
@@ -249,6 +267,23 @@ var (
 		SupportsPromptCaching:   true,
 	}
 )
+
+const (
+	gpt63AstraInputPrice         = 8e-6 / 3
+	gpt63AstraOutputPrice        = 40e-6 / 3
+	gpt63AstraCacheCreationPrice = 10e-6 / 3
+	gpt63AstraCacheReadPrice     = 0.4e-6 / 3
+)
+
+func gpt63AstraPricingModelID(model string) string {
+	if id := openai.GPT63ModelID(model); id != "" {
+		return id
+	}
+	if stripped, ok := normalizePricingModelNameForLookup(model); ok {
+		return openai.GPT63ModelID(stripped)
+	}
+	return ""
+}
 
 // tokenPriceOverrides tracks explicit nonnegative rates from pricing.override_file.
 // Keep this provenance with the parsed card so billing never rereads the file.
@@ -720,6 +755,7 @@ func (s *PricingService) parsePricingData(body []byte) (map[string]*LiteLLMModel
 	if err := json.Unmarshal(body, &rawData); err != nil {
 		return nil, fmt.Errorf("parse raw JSON: %w", err)
 	}
+	applyGPT63AstraCatalogRates(rawData)
 	rawData, priceOverrides := s.applyPricingOverrides(rawData)
 
 	result := make(map[string]*LiteLLMModelPricing)
@@ -834,6 +870,33 @@ func (s *PricingService) parsePricingData(body []byte) (map[string]*LiteLLMModel
 	}
 
 	return result, nil
+}
+
+// The downloaded or cached catalog can still contain the old rates.
+// Keep its metadata and apply operator override files after the built-in rates.
+func applyGPT63AstraCatalogRates(data map[string]json.RawMessage) {
+	card := openAIGPT63AstraFallbackPricing
+	patch, _ := json.Marshal(map[string]any{
+		"input_cost_per_token":                      card.InputCostPerToken,
+		"input_cost_per_token_priority":             card.InputCostPerTokenPriority,
+		"output_cost_per_token":                     card.OutputCostPerToken,
+		"output_cost_per_token_priority":            card.OutputCostPerTokenPriority,
+		"cache_creation_input_token_cost":           card.CacheCreationInputTokenCost,
+		"cache_creation_input_token_cost_priority":  card.CacheCreationInputTokenCostPriority,
+		"cache_creation_input_token_cost_above_1hr": card.CacheCreationInputTokenCostAbove1hr,
+		"cache_read_input_token_cost":               card.CacheReadInputTokenCost,
+		"cache_read_input_token_cost_priority":      card.CacheReadInputTokenCostPriority,
+		"long_context_input_token_threshold":        card.LongContextInputTokenThreshold,
+		"long_context_input_cost_multiplier":        card.LongContextInputCostMultiplier,
+		"long_context_output_cost_multiplier":       card.LongContextOutputCostMultiplier,
+	})
+	for name, entry := range data {
+		if gpt63AstraPricingModelID(name) != "" {
+			if merged, ok := mergePricingOverrideEntry(entry, patch); ok {
+				data[name] = merged
+			}
+		}
+	}
 }
 
 // deriveLongContextFromAboveTierFields 把 LiteLLM 目录的 *_above_XXXk_tokens 绝对价字段
@@ -1340,6 +1403,9 @@ func (s *PricingService) lookupIdentifiedModelPricingLocked(lookupCandidates []s
 			return pricing
 		}
 	}
+	if base := openai.GPT63ModelID(lookupCandidates[0]); base != "" {
+		return s.pricingData[base]
+	}
 
 	// 2. 处理常见的模型名称变体
 	// claude-opus-4-5-20251101 -> claude-opus-4.5-20251101
@@ -1708,11 +1774,8 @@ func (s *PricingService) matchOpenAIModel(model string) *LiteLLMModelPricing {
 		}
 		return openAIGPT61TerraFallbackPricing
 	}
-	if base := openai.GPT63ModelID(model); base != "" {
-		if pricing, ok := s.pricingData[base]; ok {
-			return pricing
-		}
-		return openAIGPT62AstraFallbackPricing // Same published token rates ($8/$40 per 1M).
+	if openai.GPT63ModelID(model) != "" {
+		return openAIGPT63AstraFallbackPricing
 	}
 	if base := openai.GPT62ModelID(model); base != "" {
 		if pricing, ok := s.pricingData[base]; ok {

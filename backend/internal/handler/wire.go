@@ -183,6 +183,7 @@ func ProvideAdminSettingHandler(settingService *service.SettingService, emailSer
 
 // ProvideHandlers creates the Handlers struct
 func ProvideHandlers(
+	serviceCenterHandler *ServiceCenterHandler,
 	authHandler *AuthHandler,
 	userHandler *UserHandler,
 	mcpOAuthHandler *MCPOAuthHandler,
@@ -208,8 +209,14 @@ func ProvideHandlers(
 	_ *service.IdempotencyCoordinator,
 	_ *service.IdempotencyCleanupService,
 	_ *service.OpenAIQuotaAutoResetService,
+	_ *service.ServicePoolResetService,
+	dynamic5hPressure *service.Dynamic5hPressureService,
 ) *Handlers {
+	userHandler.SetDynamic5hPressureService(dynamic5hPressure)
+	adminHandlers.Dashboard.SetDynamic5hPressureService(dynamic5hPressure)
+	adminHandlers.ServiceCenter = serviceCenterHandler
 	return &Handlers{
+		ServiceCenter:    serviceCenterHandler,
 		Auth:             authHandler,
 		User:             userHandler,
 		MCPOAuth:         mcpOAuthHandler,
@@ -238,6 +245,7 @@ func ProvideHandlers(
 // ProviderSet is the Wire provider set for all handlers
 var ProviderSet = wire.NewSet(
 	// Top-level handlers
+	NewServiceCenterHandler,
 	NewAuthHandler,
 	NewUserHandler,
 	NewMCPOAuthHandler,
