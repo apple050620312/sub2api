@@ -1995,17 +1995,28 @@ func (s *OpenAIGatewayService) handleOpenAIStreamTerminalAccountSideEffects(
 	// Failures without a built-in account policy below still honor the
 	// administrator's temp-unschedulable rules, as their HTTP counterparts do.
 	switch statusCode {
+	case http.StatusBadGateway:
+		// The mapped 502 may hide an explicit upstream status. Check the
+		// administrator's rules against that status and the error fields first,
+		// including for failures that are not classified as transient.
+		if s.applyOpenAIStreamFailureTempUnschedRules(ctx, account, statusCode, payload, model) {
+			return statusCode, true
+		}
+		if !isOpenAITransientStreamTerminalFailure(payload, message) {
+			return statusCode, false
+		}
+		// Rules were already checked with the event's status and error fields.
+		// Keep the existing transient policy without matching them again against
+		// the mapped 502 or unrelated contents of the full event.
+		return statusCode, s.handleOpenAIAccountUpstreamErrorWithTempRules(ctx, account, statusCode, headers, payload, false, model)
 	case http.StatusForbidden:
 		if !openAIStream403AccountFailure(payload, message) {
 			return statusCode, s.applyOpenAIStreamFailureTempUnschedRules(ctx, account, statusCode, payload, model)
 		}
 		fallthrough
 	case http.StatusUnauthorized, http.StatusTooManyRequests, 529,
-		http.StatusInternalServerError, http.StatusBadGateway, http.StatusServiceUnavailable,
+		http.StatusInternalServerError, http.StatusServiceUnavailable,
 		http.StatusGatewayTimeout, 520, 521, 522, 523, 524:
-		if statusCode == http.StatusBadGateway && !isOpenAITransientStreamTerminalFailure(payload, message) {
-			return statusCode, false
-		}
 		accountHeaders := headers
 		if statusCode == http.StatusTooManyRequests {
 			// 普通模型的流式 429 不能继承外层 HTTP 200 的全局 quota 快照；
