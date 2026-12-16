@@ -67,7 +67,8 @@ func (s *OpenAIGatewayService) Forward(ctx context.Context, c *gin.Context, acco
 	apiKeyID := getAPIKeyIDFromContext(c)
 	wsDecision := s.getOpenAIWSProtocolResolver().Resolve(account)
 	// 仅允许 WS 入站请求走 WS 上游，避免出现 HTTP -> WS 协议混用。
-	wsDecision = resolveOpenAIWSDecisionByClientTransport(wsDecision, GetOpenAIClientTransport(c))
+	wsDecision = resolveOpenAIWSDecisionByClientTransport(wsDecision, GetOpenAIClientTransport(c), s.openAIHTTPIngressWSUpstreamEnabled(c))
+	httpIngressWSUpstream := isOpenAIHTTPIngressWSUpstreamDecision(wsDecision)
 	// 执行作用域必须取自客户端原始身份：后面的账号 namespace 改写与指纹收敛会改掉
 	// 请求体里的 client_metadata / prompt_cache_key，用改写后的值取键会让不同会话
 	// 落到同一个键，也会与 WS 接入路径按原始报文算出的键对不上。
@@ -1004,6 +1005,11 @@ func (s *OpenAIGatewayService) Forward(ctx context.Context, c *gin.Context, acco
 			if OpenAIOverloadReplayExpired(ctx) {
 				return wsResult, context.DeadlineExceeded
 			}
+			var wsFailoverErr *UpstreamFailoverError
+			if errors.As(wsErr, &wsFailoverErr) {
+				// 已分类为可换号错误（如流内 overloaded），交给 handler 的故障转移与期限重试。
+				return nil, wsErr
+			}
 			if c != nil && c.Writer != nil && c.Writer.Written() {
 				break
 			}
@@ -1111,6 +1117,11 @@ func (s *OpenAIGatewayService) Forward(ctx context.Context, c *gin.Context, acco
 				wsResult.BillingModel = imageBillingModel
 			}
 			return wsResult, nil
+		}
+		if httpIngressWSUpstream {
+			if failoverErr := s.openAIHTTPIngressWSFailoverError(ctx, c, account, upstreamModel, wsErr); failoverErr != nil {
+				return nil, failoverErr
+			}
 		}
 		s.writeOpenAIWSFallbackErrorResponse(c, account, wsErr)
 		return nil, wsErr
