@@ -38,6 +38,7 @@ func (s *OpenAIGatewayService) forwardOpenAIWSV2(
 	if s == nil || account == nil {
 		return nil, wrapOpenAIWSFallback("invalid_state", errors.New("service or account is nil"))
 	}
+	httpIngress := isOpenAIHTTPIngressWSUpstreamDecision(decision)
 	responseModelObserver := &upstreamResponseModelObserver{}
 
 	wsURL, err := s.buildOpenAIResponsesWSURL(account)
@@ -671,6 +672,15 @@ readLoop:
 
 		if eventType == "error" || eventType == "response.failed" {
 			markOpenAICyberPolicyEvent(c, message, http.StatusOK, usage)
+		}
+
+		if httpIngress && !wroteDownstream && !clientDisconnected &&
+			(eventType == "error" || eventType == "response.failed") {
+			if failoverErr := s.openAIHTTPIngressWSStreamFailoverError(c, account, eventType, message, mappedModel, lease.HandshakeHeaders()); failoverErr != nil {
+				// 尚未向客户端输出任何内容：交给 handler 换号或按期限重试，不把 overloaded 等错误透传给用户。
+				lease.MarkBroken()
+				return nil, failoverErr
+			}
 		}
 
 		if eventType == "error" {

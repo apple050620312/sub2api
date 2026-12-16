@@ -63,9 +63,33 @@ func normalizeOpenAIClientTransport(transport OpenAIClientTransport) OpenAIClien
 func resolveOpenAIWSDecisionByClientTransport(
 	decision OpenAIWSProtocolDecision,
 	clientTransport OpenAIClientTransport,
+	allowHTTPIngressWSUpstream ...bool,
 ) OpenAIWSProtocolDecision {
 	if clientTransport == OpenAIClientTransportHTTP {
+		// 开启后 HTTP 入站可改走 WSv2 上游；仅限账号本身已判定 WSv2 的情况。
+		if len(allowHTTPIngressWSUpstream) > 0 && allowHTTPIngressWSUpstream[0] &&
+			decision.Transport == OpenAIUpstreamTransportResponsesWebsocketV2 {
+			decision.Reason = openAIHTTPIngressWSUpstreamReasonPrefix + decision.Reason
+			return decision
+		}
 		return openAIWSHTTPDecision("client_protocol_http")
 	}
 	return decision
+}
+
+// openAIHTTPIngressWSUpstreamReasonPrefix 标记由 HTTP 入站改走 WSv2 上游的决策，
+// 便于在日志与 ops 中区分首次上游错误率。
+const openAIHTTPIngressWSUpstreamReasonPrefix = "http_ingress_"
+
+func isOpenAIHTTPIngressWSUpstreamDecision(decision OpenAIWSProtocolDecision) bool {
+	return decision.Transport == OpenAIUpstreamTransportResponsesWebsocketV2 &&
+		strings.HasPrefix(decision.Reason, openAIHTTPIngressWSUpstreamReasonPrefix)
+}
+
+func (s *OpenAIGatewayService) openAIHTTPIngressWSUpstreamEnabled(c *gin.Context) bool {
+	if s == nil || s.cfg == nil || !s.cfg.Gateway.OpenAIWS.HTTPIngressWSUpstreamEnabled {
+		return false
+	}
+	// compact 是一次性压缩请求，上游 WS 不提供该端点。
+	return !isOpenAIResponsesCompactPath(c)
 }
