@@ -2,7 +2,6 @@ package service
 
 import (
 	"context"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"log/slog"
@@ -157,39 +156,4 @@ func (s *ServicePoolResetService) flushResetEffects(ctx context.Context) error {
 		}
 	}
 	return s.flushResetNotifications(ctx)
-}
-
-func (s *ServiceCenterService) poolResetStatus(ctx context.Context) (*ServicePoolResetStatus, error) {
-	rows, err := s.client(ctx).QueryContext(ctx, `SELECT state FROM service_pool_reset_state WHERE id=1`)
-	if err != nil {
-		return nil, err
-	}
-	var raw []byte
-	if !rows.Next() {
-		_ = rows.Close()
-		return &ServicePoolResetStatus{}, nil
-	}
-	err = rows.Scan(&raw)
-	_ = rows.Close()
-	if err != nil {
-		return nil, err
-	}
-	var state servicePoolResetState
-	if err := json.Unmarshal(raw, &state); err != nil {
-		return nil, err
-	}
-	status := state.Status
-	rows, err = s.client(ctx).QueryContext(ctx, `SELECT reset_at,kind,affected_subscriptions,notification_state FROM service_pool_reset_events ORDER BY reset_at DESC LIMIT 1`)
-	if err != nil {
-		return nil, err
-	}
-	defer func() { _ = rows.Close() }()
-	if rows.Next() {
-		var resetAt time.Time
-		if err := rows.Scan(&resetAt, &status.LastResetKind, &status.AffectedSubscriptions, &status.NotificationState); err != nil {
-			return nil, err
-		}
-		status.LastResetAt = &resetAt
-	}
-	return &status, rows.Err()
 }

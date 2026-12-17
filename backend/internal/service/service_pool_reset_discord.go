@@ -4,7 +4,6 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
-	"fmt"
 	"io"
 	"net/http"
 	"net/url"
@@ -99,21 +98,4 @@ func (s *ServicePoolResetService) sendResetNotification(ctx context.Context, sto
 		return "uncertain", "", "delivery_unknown"
 	}
 	return "sent", message.ID, ""
-}
-
-func (s *ServiceCenterService) validateResetChannel(ctx context.Context, cfg ServicePoolResetConfig, discord OnboardingDiscordConfig) error {
-	if !cfg.Enabled {
-		return nil
-	}
-	var channels []OnboardingDiscordChannel
-	stored := &serviceCenterStoredConfig{ServiceCenterConfig: ServiceCenterConfig{Discord: discord}}
-	if err := s.discordBotRequest(ctx, stored, http.MethodGet, "/channels", &channels); err != nil {
-		return fmt.Errorf("无法读取 Discord 通知频道，请检查机器人和服务器配置：%w", err)
-	}
-	for _, channel := range channels {
-		if channel.ID == cfg.ChannelID && (channel.Type == 0 || channel.Type == 5) {
-			return nil
-		}
-	}
-	return fmt.Errorf("请选择当前 Discord 服务器中的文字频道")
 }
