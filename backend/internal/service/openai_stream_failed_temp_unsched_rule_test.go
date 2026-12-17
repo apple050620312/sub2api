@@ -153,6 +153,54 @@ func TestOpenAIStreamFailedTempUnschedRule_NoStatusUsesMappedStatus(t *testing.T
 	}
 }
 
+func TestOpenAIStreamFailedTempUnschedRule_TransientFallback(t *testing.T) {
+	const (
+		upstream503 = `{"type":"response.failed","response":{"instructions":"private-marker","error":{"status_code":503,"type":"server_error","message":"temporary upstream failure"}}}`
+		upstream502 = `{"type":"response.failed","response":{"instructions":"private-marker","error":{"status_code":502,"type":"server_error","message":"temporary upstream failure"}}}`
+		noStatus    = `{"type":"response.failed","response":{"instructions":"private-marker","error":{"type":"server_error","message":"temporary upstream failure"}}}`
+	)
+	for _, tc := range []struct {
+		name, payload, keyword string
+		ruleStatus             int
+		matched                bool
+		poolMode               bool
+	}{
+		{"upstream_status_matches", upstream503, "temporary", http.StatusServiceUnavailable, true, false},
+		{"mapped_status_does_not_override_upstream", upstream503, "temporary", http.StatusBadGateway, false, false},
+		{"instructions_do_not_match", upstream502, "private-marker", http.StatusBadGateway, false, false},
+		{"missing_status_uses_mapped_status", noStatus, "temporary", http.StatusBadGateway, true, false},
+		{"pool_mode_honors_rule", upstream503, "temporary", http.StatusServiceUnavailable, true, true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			svc, repo := newStreamFailedTempUnschedService()
+			account := streamFailedTempUnschedAccount(PlatformOpenAI, streamFailedTempUnschedRule(tc.ruleStatus, tc.keyword, TempUnschedScopeAccount))
+			if tc.poolMode {
+				account.Credentials["pool_mode"] = true
+			}
+			status, handled := svc.handleOpenAIStreamTerminalAccountSideEffects(nil, account, []byte(tc.payload), "temporary upstream failure", nil, "gpt-5.4")
+
+			require.Equal(t, http.StatusBadGateway, status)
+			require.Equal(t, tc.matched, handled)
+			if tc.matched {
+				require.Equal(t, 1, repo.tempCalls)
+				var state TempUnschedState
+				require.NoError(t, json.Unmarshal([]byte(repo.tempReason), &state))
+				require.Equal(t, tc.ruleStatus, state.StatusCode)
+				require.NotContains(t, state.ErrorMessage, "private-marker")
+				return
+			}
+
+			// A non-matching rule must not suppress the existing transient
+			// account/model cooldown or match the full event on a second pass.
+			_, handled = svc.handleOpenAIStreamTerminalAccountSideEffects(nil, account, []byte(tc.payload), "temporary upstream failure", nil, "gpt-5.4")
+			require.False(t, handled)
+			require.Zero(t, repo.tempCalls)
+			require.Empty(t, repo.modelScopes)
+			require.True(t, svc.isOpenAIAccountModelRuntimeBlocked(account, "gpt-5.4"))
+		})
+	}
+}
+
 func TestOpenAIStreamFailedTempUnschedRule_RequestScoped403(t *testing.T) {
 	for _, tc := range []struct {
 		name, platform, payload string
