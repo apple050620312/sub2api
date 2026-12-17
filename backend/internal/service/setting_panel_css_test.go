@@ -1,0 +1,30 @@
+//go:build unit
+
+package service
+
+import (
+	_ "embed"
+	"testing"
+
+	"github.com/stretchr/testify/require"
+)
+
+//go:embed testdata/panel-design-theme-v1.css
+var previousBuiltInPanelCSS string
+
+func TestPanelCustomCSSUpdatesOnlyUnchangedBuiltInTheme(t *testing.T) {
+	old := PanelCustomCSSFile{ID: builtInPanelCSSID, Name: "My theme", Enabled: true, CSS: previousBuiltInPanelCSS}
+	custom := PanelCustomCSSFile{ID: "extra", Name: "extra.css", Enabled: true, CSS: ".card { color: red }"}
+	upgraded := normalizePanelCustomCSS(PanelCustomCSS{Enabled: true, Version: 2, Files: []PanelCustomCSSFile{custom, old}})
+	require.Equal(t, custom, upgraded.Files[0])
+	require.Equal(t, builtInPanelCSS, upgraded.Files[1].CSS)
+	require.Equal(t, old.Name, upgraded.Files[1].Name)
+	require.True(t, upgraded.Files[1].Enabled)
+
+	old.CSS += "\n/* user modification */"
+	modified := normalizePanelCustomCSS(PanelCustomCSS{Version: 2, Files: []PanelCustomCSSFile{old}})
+	require.Equal(t, old, modified.Files[0])
+
+	removed := normalizePanelCustomCSS(PanelCustomCSS{Version: 2, Files: []PanelCustomCSSFile{custom}})
+	require.Equal(t, []PanelCustomCSSFile{custom}, removed.Files)
+}

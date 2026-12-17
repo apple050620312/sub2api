@@ -1,0 +1,125 @@
+@import url('https://fonts.googleapis.com/css2?family=Host+Grotesk:wght@400;500;600;700&family=Noto+Sans+TC:wght@400;500;600;700&display=swap');
+
+/* 依設計稿調整既有面板；在管理頁啟用這個檔案後才會生效。 */
+:root {
+  --design-bg: #ffffff;
+  --design-surface: #f7f6f6;
+  --design-raised: #ffffff;
+  --design-text: #201f20;
+  --design-secondary: #494949;
+  --design-muted: #606060;
+  --design-line: #e0e0df;
+  --design-accent: #2e5bff;
+  --design-action-text: #fcfcfd;
+  --design-card-radius: 8px;
+}
+
+html.dark {
+  --design-bg: #000000;
+  --design-surface: #0b0b0b;
+  --design-raised: #111111;
+  --design-text: #f9f8f9;
+  --design-secondary: #e5e5e4;
+  --design-muted: #d6d6d5;
+  --design-line: #303030;
+  --design-accent: #ededed;
+  --design-action-text: #040404;
+  --design-card-radius: 0px;
+}
+
+body, button, input, select, textarea {
+  font-family: 'Host Grotesk', 'Noto Sans TC', 'Microsoft JhengHei', 'PingFang TC', system-ui, sans-serif;
+}
+
+body, #app > .min-h-screen {
+  background: var(--design-bg) !important;
+  color: var(--design-text);
+}
+
+.bg-mesh-gradient {
+  background: none !important;
+}
+
+.sidebar, .glass, .glass-card {
+  background: var(--design-raised) !important;
+  border-color: var(--design-line) !important;
+  box-shadow: none !important;
+}
+
+.card, .table-wrapper, .table-container {
+  background: var(--design-surface) !important;
+  border-color: var(--design-line) !important;
+  border-radius: var(--design-card-radius) !important;
+  box-shadow: none !important;
+}
+
+main h1, main h2, main h3, .sidebar-header {
+  color: var(--design-text) !important;
+  letter-spacing: -0.025em;
+}
+
+main h1 {
+  font-weight: 500 !important;
+}
+
+.input, .input-label, .sidebar-link {
+  color: var(--design-secondary) !important;
+}
+
+.input {
+  background: var(--design-raised) !important;
+  border-color: var(--design-line) !important;
+  border-radius: var(--design-card-radius) !important;
+}
+
+.input::placeholder {
+  color: var(--design-muted) !important;
+}
+
+.sidebar-link, .btn {
+  border-radius: 9999px !important;
+}
+
+.sidebar-link:hover, .sidebar-link-active {
+  background: var(--design-surface) !important;
+  color: var(--design-text) !important;
+}
+
+:root:not(.dark) .sidebar-link-active {
+  color: #2e5bff !important;
+}
+
+.btn-primary {
+  background: var(--design-accent) !important;
+  background-image: none !important;
+  color: var(--design-action-text) !important;
+  box-shadow: none !important;
+}
+
+.btn-primary:hover {
+  filter: brightness(0.91);
+}
+
+.btn-secondary {
+  background: var(--design-raised) !important;
+  border-color: var(--design-line) !important;
+  color: var(--design-text) !important;
+  box-shadow: none !important;
+}
+
+.btn-secondary:hover, .btn-ghost:hover {
+  background: var(--design-surface) !important;
+}
+
+.btn:focus-visible, .input:focus-visible, .sidebar-link:focus-visible {
+  outline: 2px solid #2e5bff;
+  outline-offset: 2px;
+}
+
+html.dark .btn:focus-visible, html.dark .input:focus-visible, html.dark .sidebar-link:focus-visible {
+  outline-color: #a3cfff;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .btn, .card, .sidebar-link { transition-duration: 0.01ms !important; }
+}

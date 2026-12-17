@@ -2,6 +2,7 @@ package service
 
 import (
 	"context"
+	"crypto/sha256"
 	_ "embed"
 	"encoding/json"
 	"errors"
@@ -15,6 +16,7 @@ import (
 
 const panelCustomCSSKey = "panel_custom_css"
 const builtInPanelCSSID = "builtin-design"
+const previousBuiltInPanelCSSHash = "af19acdcd9d1ae3ec7e4f1ec8b1ca4c2027e9b0d01d441c58c5e42e24d98b371"
 
 //go:embed assets/panel-design-theme.css
 var builtInPanelCSS string
@@ -50,6 +52,13 @@ func normalizePanelCustomCSS(settings PanelCustomCSS) PanelCustomCSS {
 		}
 	}
 	settings.CSS = ""
+	for index := range settings.Files {
+		file := &settings.Files[index]
+		if file.ID == builtInPanelCSSID && fmt.Sprintf("%x", sha256.Sum256([]byte(file.CSS))) == previousBuiltInPanelCSSHash {
+			// Upgrade only the exact old preset; preserve any user edits and its enabled state.
+			file.CSS = builtInPanelCSS
+		}
+	}
 	if settings.Version < 2 && len(settings.Files) < MaxPanelCustomCSSFiles {
 		found := false
 		for _, file := range settings.Files {
