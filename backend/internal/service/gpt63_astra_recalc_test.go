@@ -10,6 +10,12 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
+// previousDefaultCost is a test fixture for the original 6.3 Astra rate.
+func (row *gpt63AstraUsage) previousDefaultCost(billing *BillingService, longContext bool) *CostBreakdown {
+	pricing := billing.applyModelSpecificPricingPolicy("gpt-6.3-astra", billing.fallbackPrices["gpt-6.2-astra"])
+	return billing.computeTokenBreakdown(pricing, row.Tokens, 1, optionalStringValue(row.ServiceTier), longContext)
+}
+
 func TestGPT63AstraRecalcTokenCosts(t *testing.T) {
 	billing := NewBillingService(nil, nil)
 	resolver := NewModelPricingResolver(nil, billing)

@@ -64,13 +64,6 @@ func (row *gpt63AstraUsage) costInput(ctx context.Context, resolver *ModelPricin
 	return input
 }
 
-// The fallback card for 6.2 Astra was also the 6.3 Astra default before the
-// first price cut. Apply today's 6.3 model policy to that card for historical evidence.
-func (row *gpt63AstraUsage) previousDefaultCost(billing *BillingService, longContext bool) *CostBreakdown {
-	pricing := billing.applyModelSpecificPricingPolicy("gpt-6.3-astra", billing.fallbackPrices["gpt-6.2-astra"])
-	return billing.computeTokenBreakdown(pricing, row.Tokens, 1, optionalStringValue(row.ServiceTier), longContext)
-}
-
 // gpt63PreviousDefaultFactors are the former 6.3 Astra defaults relative to the
 // 6.2 Astra card: the original full price and the one-third price that followed.
 var gpt63PreviousDefaultFactors = []float64{1, 1.0 / 3}

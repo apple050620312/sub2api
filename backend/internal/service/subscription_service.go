@@ -428,7 +428,8 @@ func (s *SubscriptionService) CheckPlatformSlot(ctx context.Context, userID int6
 			return nil
 		}
 	}
-	for _, sub := range subs {
+	if len(subs) > 0 {
+		sub := subs[0]
 		name := ""
 		if sub.Group != nil {
 			name = sub.Group.Name
