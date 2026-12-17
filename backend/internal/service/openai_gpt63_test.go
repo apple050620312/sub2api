@@ -594,14 +594,14 @@ func TestGPT63MappedAliasPersistentCeilingEnforcedAcrossHTTPFallbacks(t *testing
 
 func TestGPT63PricingAcrossTiersCacheTTLAndLongContext(t *testing.T) {
 	const model = "gpt-6.3-astra"
-	const unit = 8e-6 / 3
+	const unit = 8e-6 * 2 / 3
 
 	embeddedJSON, err := os.ReadFile("../../resources/model-pricing/model_prices_and_context_window.json")
 	require.NoError(t, err)
 	var rawCatalog map[string]LiteLLMRawEntry
 	require.NoError(t, json.Unmarshal(embeddedJSON, &rawCatalog))
-	require.Equal(t, float64(8e-6/3), *rawCatalog[model].InputCostPerToken)
-	require.Equal(t, float64(40e-6/3), *rawCatalog[model].OutputCostPerToken)
+	require.Equal(t, float64(8e-6*2/3), *rawCatalog[model].InputCostPerToken)
+	require.Equal(t, float64(40e-6*2/3), *rawCatalog[model].OutputCostPerToken)
 	embeddedCatalog := &PricingService{}
 	embeddedCatalog.pricingData, err = embeddedCatalog.parsePricingData(embeddedJSON)
 	require.NoError(t, err)
@@ -710,7 +710,7 @@ func TestGPT63PricingPreservesCustomRates(t *testing.T) {
 		card, err := NewBillingService(nil, catalog).GetModelPricing(snapshot)
 		require.NoError(t, err)
 		require.Equal(t, float64(9e-6), card.InputPricePerToken)
-		require.Equal(t, float64(40e-6/3), card.OutputPricePerToken)
+		require.Equal(t, float64(40e-6*2/3), card.OutputPricePerToken)
 	})
 
 	t.Run("channel override", func(t *testing.T) {

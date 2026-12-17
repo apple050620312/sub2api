@@ -65,10 +65,58 @@ func (row *gpt63AstraUsage) costInput(ctx context.Context, resolver *ModelPricin
 }
 
 // The fallback card for 6.2 Astra was also the 6.3 Astra default before the
-// price cut. Apply today's 6.3 model policy to that card for historical evidence.
+// first price cut. Apply today's 6.3 model policy to that card for historical evidence.
 func (row *gpt63AstraUsage) previousDefaultCost(billing *BillingService, longContext bool) *CostBreakdown {
 	pricing := billing.applyModelSpecificPricingPolicy("gpt-6.3-astra", billing.fallbackPrices["gpt-6.2-astra"])
 	return billing.computeTokenBreakdown(pricing, row.Tokens, 1, optionalStringValue(row.ServiceTier), longContext)
+}
+
+// gpt63PreviousDefaultFactors are the former 6.3 Astra defaults relative to the
+// 6.2 Astra card: the original full price and the one-third price that followed.
+var gpt63PreviousDefaultFactors = []float64{1, 1.0 / 3}
+
+// previousDefaultCosts prices the row at every former 6.3 Astra default.
+func (row *gpt63AstraUsage) previousDefaultCosts(billing *BillingService, longContext bool) []*CostBreakdown {
+	card := billing.applyModelSpecificPricingPolicy("gpt-6.3-astra", billing.fallbackPrices["gpt-6.2-astra"])
+	costs := make([]*CostBreakdown, 0, len(gpt63PreviousDefaultFactors))
+	for _, factor := range gpt63PreviousDefaultFactors {
+		costs = append(costs, billing.computeTokenBreakdown(scaleTokenPricing(card, factor), row.Tokens, 1, optionalStringValue(row.ServiceTier), longContext))
+	}
+	return costs
+}
+
+// matchesPreviousDefault reports whether the stored token components equal a
+// former 6.3 Astra default price, i.e. the row was billed by the default card.
+func (row *gpt63AstraUsage) matchesPreviousDefault(billing *BillingService) bool {
+	for _, cost := range row.previousDefaultCosts(billing, row.LongContextBillingApplied) {
+		if sameGPT63TokenCosts(cost, &row.OldCost) {
+			return true
+		}
+	}
+	return false
+}
+
+// scaleTokenPricing returns a copy of p with every per-token price multiplied by factor.
+func scaleTokenPricing(p *ModelPricing, factor float64) *ModelPricing {
+	if p == nil {
+		return nil
+	}
+	scaled := *p
+	for _, price := range []*float64{
+		&scaled.InputPricePerToken, &scaled.InputPricePerTokenPriority,
+		&scaled.ImageInputPricePerToken, &scaled.ImageCacheReadPricePerToken,
+		&scaled.OutputPricePerToken, &scaled.OutputPricePerTokenPriority,
+		&scaled.CacheCreationPricePerToken, &scaled.CacheCreationPricePerTokenPriority,
+		&scaled.CacheReadPricePerToken, &scaled.CacheReadPricePerTokenPriority,
+		&scaled.CacheCreation5mPrice, &scaled.CacheCreation1hPrice, &scaled.ImageOutputPricePerToken,
+	} {
+		*price *= factor
+	}
+	if p.CacheCreation12hPricePerToken != nil {
+		v := *p.CacheCreation12hPricePerToken * factor
+		scaled.CacheCreation12hPricePerToken = &v
+	}
+	return &scaled
 }
 
 func (row *gpt63AstraUsage) resolvedBillingModel(ctx context.Context, billing *BillingService, resolver *ModelPricingResolver, group *Group) (model string, ambiguous bool) {
@@ -106,8 +154,7 @@ func (row *gpt63AstraUsage) resolvedBillingModel(ctx context.Context, billing *B
 	// Require the old default components as evidence when inferring that fallback.
 	if isGPT63AstraBillingModel(upstream) {
 		pricing := row.costInput(ctx, resolver, group, primary).Resolved
-		if pricing.Mode == BillingModeToken && pricing.BasePricing == nil &&
-			sameGPT63TokenCosts(row.previousDefaultCost(billing, row.LongContextBillingApplied), &row.OldCost) {
+		if pricing.Mode == BillingModeToken && pricing.BasePricing == nil && row.matchesPreviousDefault(billing) {
 			return upstream, false
 		}
 	}
@@ -130,8 +177,7 @@ func (row *gpt63AstraUsage) inferAstraFromCosts(ctx context.Context, billing *Bi
 	if astra == "" || len(others) == 0 {
 		return astra, false
 	}
-	previous := row.previousDefaultCost(billing, row.LongContextBillingApplied)
-	if !sameGPT63TokenCosts(previous, &row.OldCost) {
+	if !row.matchesPreviousDefault(billing) {
 		return "", true
 	}
 	for _, candidate := range others {
@@ -240,9 +286,11 @@ func (row *gpt63AstraUsage) repriceAccountStats(billing *BillingService, channel
 	}
 	if isGPT63AstraBillingModel(upstream) {
 		for _, longContext := range []bool{false, true} {
-			if gpt63USD(row.previousDefaultCost(billing, longContext).TotalCost) == gpt63USD(*original) {
-				if stats := tryModelFilePricing(billing, upstream, row.Tokens, optionalStringValue(row.ServiceTier), row.CreatedAt, longContext, optionalStringValue(row.ReasoningEffort)); stats != nil {
-					return stats
+			for _, previous := range row.previousDefaultCosts(billing, longContext) {
+				if gpt63USD(previous.TotalCost) == gpt63USD(*original) {
+					if stats := tryModelFilePricing(billing, upstream, row.Tokens, optionalStringValue(row.ServiceTier), row.CreatedAt, longContext, optionalStringValue(row.ReasoningEffort)); stats != nil {
+						return stats
+					}
 				}
 			}
 		}

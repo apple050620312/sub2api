@@ -269,10 +269,11 @@ var (
 )
 
 const (
-	gpt63AstraInputPrice         = 8e-6 / 3
-	gpt63AstraOutputPrice        = 40e-6 / 3
-	gpt63AstraCacheCreationPrice = 10e-6 / 3
-	gpt63AstraCacheReadPrice     = 0.4e-6 / 3
+	// GPT-6.3 Astra is priced at two thirds of GPT-6.2 Astra.
+	gpt63AstraInputPrice         = 8e-6 * 2 / 3
+	gpt63AstraOutputPrice        = 40e-6 * 2 / 3
+	gpt63AstraCacheCreationPrice = 10e-6 * 2 / 3
+	gpt63AstraCacheReadPrice     = 0.4e-6 * 2 / 3
 )
 
 func gpt63AstraPricingModelID(model string) string {

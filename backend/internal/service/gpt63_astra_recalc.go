@@ -25,23 +25,63 @@ const (
 	gpt63RecalcScanPage          = 10000
 )
 
-// GPT63AstraRecalculation is the one-time startup job for the Astra price cut.
+// gpt63RecalcSpec identifies one run of the Astra recalculation. Each run has
+// its own progress key, session lock and audit action.
+type gpt63RecalcSpec struct {
+	name        string
+	key         string
+	lockID      int64
+	auditAction string
+	auditReason string
+	// increase adds positive cost differences to the in-window subscription
+	// usage, without a cap. Without it, such rows are skipped.
+	increase bool
+}
+
+// v1: the cut to one third of 6.2 Astra. Only reduces subscription usage.
+var gpt63RecalcV1 = gpt63RecalcSpec{
+	name: "gpt63_astra_price_recalc", key: gpt63RecalcKey, lockID: gpt63RecalcLockID,
+	auditAction: gpt63RecalcAuditAction, auditReason: gpt63RecalcAuditReason,
+}
+
+// v2: the change to two thirds of 6.2 Astra. Rows still at one third go up and
+// the difference is added to the current windows; rows at the full 6.2 price go down.
+var gpt63RecalcV2 = gpt63RecalcSpec{
+	name: "gpt63_astra_price_recalc_v2", key: "gpt63_astra_price_recalc_v2", lockID: 736242163358846304,
+	auditAction: "subscription.gpt63_astra_price_recalc_v2",
+	auditReason: "GPT-6.3 Astra 價格調整為 6.2 Astra 的 2/3，重算訂閱已用量",
+	increase:    true,
+}
+
+// GPT63AstraRecalculation runs the one-time startup jobs for the Astra price changes.
 type GPT63AstraRecalculation struct {
 	cfg           *config.Config
 	billing       *BillingService
 	resolver      *ModelPricingResolver
 	groups        GroupRepository
 	subscriptions *SubscriptionService
+	spec          gpt63RecalcSpec
 }
 
 func NewGPT63AstraRecalculation(cfg *config.Config, billing *BillingService, resolver *ModelPricingResolver, groups GroupRepository, subscriptions *SubscriptionService) *GPT63AstraRecalculation {
-	return &GPT63AstraRecalculation{cfg: cfg, billing: billing, resolver: resolver, groups: groups, subscriptions: subscriptions}
+	return &GPT63AstraRecalculation{cfg: cfg, billing: billing, resolver: resolver, groups: groups, subscriptions: subscriptions, spec: gpt63RecalcV1}
 }
 
+// withSpec returns a copy of the job that runs the given recalculation.
+func (r *GPT63AstraRecalculation) withSpec(spec gpt63RecalcSpec) *GPT63AstraRecalculation {
+	copied := *r
+	copied.spec = spec
+	return &copied
+}
+
+// Run executes v1 and then v2. A run that fails stops the later ones, so v2
+// never sees rows v1 has not finished correcting.
 func (r *GPT63AstraRecalculation) Run(ctx context.Context) {
-	err := r.runWithDedicatedConnection(ctx)
-	if err != nil {
-		slog.Error("gpt63_astra_price_recalc_failed", "error", err)
+	for _, spec := range []gpt63RecalcSpec{gpt63RecalcV1, gpt63RecalcV2} {
+		if err := r.withSpec(spec).runWithDedicatedConnection(ctx); err != nil {
+			slog.Error(spec.name+"_failed", "error", err)
+			return
+		}
 	}
 }
 
@@ -63,13 +103,19 @@ type gpt63RecalcState struct {
 	ThroughID   int64      `json:"through_usage_id"`
 	LastID      int64      `json:"last_usage_id"`
 
-	Scanned          int64   `json:"rows_scanned"`
-	Corrected        int64   `json:"rows_corrected"`
-	Adjusted         int64   `json:"subscriptions_adjusted"`
-	Reduced          float64 `json:"usage_reduced_usd"`
-	DailyReduced     float64 `json:"daily_reduced_usd"`
-	WeeklyReduced    float64 `json:"weekly_reduced_usd"`
-	MonthlyReduced   float64 `json:"monthly_reduced_usd"`
+	Scanned        int64   `json:"rows_scanned"`
+	Corrected      int64   `json:"rows_corrected"`
+	Adjusted       int64   `json:"subscriptions_adjusted"`
+	Reduced        float64 `json:"usage_reduced_usd"`
+	DailyReduced   float64 `json:"daily_reduced_usd"`
+	WeeklyReduced  float64 `json:"weekly_reduced_usd"`
+	MonthlyReduced float64 `json:"monthly_reduced_usd"`
+	// v2 only: positive differences added to in-window usage.
+	IncreasedRows    int64   `json:"rows_increased,omitempty"`
+	Increased        float64 `json:"usage_increased_usd,omitempty"`
+	DailyIncreased   float64 `json:"daily_increased_usd,omitempty"`
+	WeeklyIncreased  float64 `json:"weekly_increased_usd,omitempty"`
+	MonthlyIncreased float64 `json:"monthly_increased_usd,omitempty"`
 	OutsideWindows   int64   `json:"rows_outside_current_windows"`
 	NegativeDiff     int64   `json:"rows_negative_diff"`
 	NoSubscription   int64   `json:"rows_without_subscription_billing"`
@@ -79,7 +125,9 @@ type gpt63RecalcState struct {
 }
 
 func (state gpt63RecalcState) log(message string) {
-	slog.Info(message,
+	slog.Info(message, "rows_increased", state.IncreasedRows, "usage_increased_usd", state.Increased,
+		"daily_increased_usd", state.DailyIncreased, "weekly_increased_usd", state.WeeklyIncreased,
+		"monthly_increased_usd", state.MonthlyIncreased,
 		"last_usage_id", state.LastID, "through_usage_id", state.ThroughID,
 		"rows_scanned", state.Scanned, "rows_corrected", state.Corrected,
 		"subscriptions_adjusted", state.Adjusted, "usage_reduced_usd", state.Reduced,
@@ -101,32 +149,32 @@ func (r *GPT63AstraRecalculation) run(ctx context.Context, db *sql.DB) error {
 	defer func() { _ = conn.Close() }()
 
 	var acquired bool
-	if err := conn.QueryRowContext(startCtx, "SELECT pg_try_advisory_lock($1)", gpt63RecalcLockID).Scan(&acquired); err != nil {
+	if err := conn.QueryRowContext(startCtx, "SELECT pg_try_advisory_lock($1)", r.spec.lockID).Scan(&acquired); err != nil {
 		// The server might have granted the lock before losing the response.
 		_ = conn.Raw(func(any) error { return driver.ErrBadConn })
 		return err
 	}
 	if !acquired {
-		slog.Info("gpt63_astra_price_recalc_in_progress")
+		slog.Info(r.spec.name + "_in_progress")
 		return nil
 	}
 	defer func() {
 		unlockCtx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 		defer cancel()
-		if _, err := conn.ExecContext(unlockCtx, "SELECT pg_advisory_unlock($1)", gpt63RecalcLockID); err != nil {
+		if _, err := conn.ExecContext(unlockCtx, "SELECT pg_advisory_unlock($1)", r.spec.lockID); err != nil {
 			_ = conn.Raw(func(any) error { return driver.ErrBadConn })
 		}
 	}()
 
-	state, err := loadGPT63RecalcState(startCtx, conn)
+	state, err := loadGPT63RecalcState(startCtx, conn, r.spec.key)
 	if err != nil {
 		return err
 	}
 	if state.CompletedAt != nil {
-		slog.Info("gpt63_astra_price_recalc_skipped", "completed_at", state.CompletedAt)
+		slog.Info(r.spec.name+"_skipped", "completed_at", state.CompletedAt)
 		return nil
 	}
-	state.log("gpt63_astra_price_recalc_started")
+	state.log(r.spec.name + "_started")
 	for state.LastID < state.ThroughID {
 		batchCtx, cancel := context.WithTimeout(ctx, time.Minute)
 		err := r.processBatch(batchCtx, conn, &state)
@@ -134,7 +182,7 @@ func (r *GPT63AstraRecalculation) run(ctx context.Context, db *sql.DB) error {
 		if err != nil {
 			return fmt.Errorf("處理 Astra 用量批次（最後完成的 ID %d）: %w", state.LastID, err)
 		}
-		state.log("gpt63_astra_price_recalc_batch")
+		state.log(r.spec.name + "_batch")
 	}
 	if err := r.invalidateCaches(ctx, conn); err != nil {
 		return fmt.Errorf("清除訂閱用量快取: %w", err)
@@ -144,17 +192,17 @@ func (r *GPT63AstraRecalculation) run(ctx context.Context, db *sql.DB) error {
 	defer cancel()
 	completedAt := time.Now().UTC()
 	state.CompletedAt = &completedAt
-	if err := saveGPT63RecalcState(finishCtx, conn, state); err != nil {
+	if err := saveGPT63RecalcState(finishCtx, conn, r.spec.key, state); err != nil {
 		return err
 	}
-	state.log("gpt63_astra_price_recalc_completed")
+	state.log(r.spec.name + "_completed")
 	return nil
 }
 
-func loadGPT63RecalcState(ctx context.Context, conn *sql.Conn) (gpt63RecalcState, error) {
+func loadGPT63RecalcState(ctx context.Context, conn *sql.Conn, key string) (gpt63RecalcState, error) {
 	var state gpt63RecalcState
 	var encoded []byte
-	err := conn.QueryRowContext(ctx, "SELECT value FROM settings WHERE key = $1", gpt63RecalcKey).Scan(&encoded)
+	err := conn.QueryRowContext(ctx, "SELECT value FROM settings WHERE key = $1", key).Scan(&encoded)
 	if err == nil {
 		if err := json.Unmarshal(encoded, &state); err != nil {
 			return state, fmt.Errorf("讀取 Astra 回算進度: %w", err)
@@ -171,14 +219,14 @@ func loadGPT63RecalcState(ctx context.Context, conn *sql.Conn) (gpt63RecalcState
 	if err != nil {
 		return state, err
 	}
-	return state, saveGPT63RecalcState(ctx, conn, state)
+	return state, saveGPT63RecalcState(ctx, conn, key, state)
 }
 
 type gpt63StateWriter interface {
 	ExecContext(context.Context, string, ...any) (sql.Result, error)
 }
 
-func saveGPT63RecalcState(ctx context.Context, db gpt63StateWriter, state gpt63RecalcState) error {
+func saveGPT63RecalcState(ctx context.Context, db gpt63StateWriter, key string, state gpt63RecalcState) error {
 	encoded, err := json.Marshal(state)
 	if err != nil {
 		return err
@@ -186,7 +234,7 @@ func saveGPT63RecalcState(ctx context.Context, db gpt63StateWriter, state gpt63R
 	_, err = db.ExecContext(ctx, `
 		INSERT INTO settings (key, value, updated_at) VALUES ($1, $2, NOW())
 		ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value, updated_at = NOW()
-	`, gpt63RecalcKey, string(encoded))
+	`, key, string(encoded))
 	return err
 }
 
@@ -310,7 +358,7 @@ func (r *GPT63AstraRecalculation) processBatch(ctx context.Context, conn *sql.Co
 			continue
 		}
 		diff := gpt63USD(row.OldCost.ActualCost - cost.ActualCost)
-		if diff < 0 {
+		if diff < 0 && !r.spec.increase {
 			next.NegativeDiff++
 			continue
 		}
@@ -324,14 +372,14 @@ func (r *GPT63AstraRecalculation) processBatch(ctx context.Context, conn *sql.Co
 		accountCost := row.repriceAccountStats(r.billing, channel, group, cost)
 		corrections = append(corrections, gpt63Correction{row: row, cost: cost, accountCost: accountCost, diff: diff})
 	}
-	if err := commitGPT63Batch(ctx, conn, &next, corrections); err != nil {
+	if err := commitGPT63Batch(ctx, conn, r.spec, &next, corrections); err != nil {
 		return err
 	}
 	*state = next
 	return nil
 }
 
-func commitGPT63Batch(ctx context.Context, conn *sql.Conn, next *gpt63RecalcState, corrections []gpt63Correction) error {
+func commitGPT63Batch(ctx context.Context, conn *sql.Conn, spec gpt63RecalcSpec, next *gpt63RecalcState, corrections []gpt63Correction) error {
 	// Lock subscriptions in a consistent order across batches.
 	sort.SliceStable(corrections, func(i, j int) bool {
 		subscriptionID := func(row *gpt63AstraUsage) int64 {
@@ -348,18 +396,19 @@ func commitGPT63Batch(ctx context.Context, conn *sql.Conn, next *gpt63RecalcStat
 	}
 	defer func() { _ = tx.Rollback() }()
 	for _, change := range corrections {
-		if err := change.apply(ctx, tx, next); err != nil {
+		if err := change.apply(ctx, tx, spec, next); err != nil {
 			return fmt.Errorf("修正 usage_logs.id=%d: %w", change.row.ID, err)
 		}
 	}
 	// The row cost, subscription counters, audit, and cursor commit together.
-	if err := saveGPT63RecalcState(ctx, tx, *next); err != nil {
+	if err := saveGPT63RecalcState(ctx, tx, spec.key, *next); err != nil {
 		return err
 	}
 	return tx.Commit()
 }
 
-func (change gpt63Correction) apply(ctx context.Context, tx *sql.Tx, state *gpt63RecalcState) error {
+// diff is old actual cost minus new: positive reduces usage, negative (v2 only) adds to it.
+func (change gpt63Correction) apply(ctx context.Context, tx *sql.Tx, spec gpt63RecalcSpec, state *gpt63RecalcState) error {
 	row, cost := change.row, change.cost
 	result, err := tx.ExecContext(ctx, `
 		UPDATE usage_logs SET input_cost = $2, output_cost = $3, cache_creation_cost = $4,
@@ -396,6 +445,9 @@ func (change gpt63Correction) apply(ctx context.Context, tx *sql.Tx, state *gpt6
 		return err
 	}
 
+	if change.diff < 0 {
+		return change.applyIncrease(ctx, tx, spec, state, groupID, dailyStart, weeklyStart, monthlyStart)
+	}
 	dailyReduction, inDaily := gpt63WindowReduction(row.CreatedAt, dailyStart, daily, change.diff)
 	weeklyReduction, inWeekly := gpt63WindowReduction(row.CreatedAt, weeklyStart, weekly, change.diff)
 	monthlyReduction, inMonthly := gpt63WindowReduction(row.CreatedAt, monthlyStart, monthly, change.diff)
@@ -424,21 +476,64 @@ func (change gpt63Correction) apply(ctx context.Context, tx *sql.Tx, state *gpt6
 	state.DailyReduced = gpt63USD(state.DailyReduced + dailyReduction)
 	state.WeeklyReduced = gpt63USD(state.WeeklyReduced + weeklyReduction)
 	state.MonthlyReduced = gpt63USD(state.MonthlyReduced + monthlyReduction)
+	return writeGPT63Audit(ctx, tx, spec, state, *row.SubscriptionID, row.UserID, groupID)
+}
 
-	result, err = tx.ExecContext(ctx, `
+// applyIncrease adds the extra cost to every current window the row falls in.
+// The total may exceed the plan limit; later requests are then blocked until reset.
+func (change gpt63Correction) applyIncrease(ctx context.Context, tx *sql.Tx, spec gpt63RecalcSpec, state *gpt63RecalcState,
+	groupID int64, dailyStart, weeklyStart, monthlyStart *time.Time) error {
+	row, add := change.row, gpt63USD(-change.diff)
+	dailyAdd, inDaily := gpt63WindowIncrease(row.CreatedAt, dailyStart, add)
+	weeklyAdd, inWeekly := gpt63WindowIncrease(row.CreatedAt, weeklyStart, add)
+	monthlyAdd, inMonthly := gpt63WindowIncrease(row.CreatedAt, monthlyStart, add)
+	if !inDaily && !inWeekly && !inMonthly {
+		state.OutsideWindows++
+		return nil
+	}
+	_, err := tx.ExecContext(ctx, `
+		UPDATE user_subscriptions
+		SET daily_usage_usd = daily_usage_usd + $2::numeric,
+		    weekly_usage_usd = weekly_usage_usd + $3::numeric,
+		    monthly_usage_usd = monthly_usage_usd + $4::numeric,
+		    updated_at = NOW()
+		WHERE id = $1
+	`, *row.SubscriptionID, dailyAdd, weeklyAdd, monthlyAdd)
+	if err != nil {
+		return err
+	}
+	state.IncreasedRows++
+	state.Increased = gpt63USD(state.Increased + math.Max(dailyAdd, math.Max(weeklyAdd, monthlyAdd)))
+	state.DailyIncreased = gpt63USD(state.DailyIncreased + dailyAdd)
+	state.WeeklyIncreased = gpt63USD(state.WeeklyIncreased + weeklyAdd)
+	state.MonthlyIncreased = gpt63USD(state.MonthlyIncreased + monthlyAdd)
+	return writeGPT63Audit(ctx, tx, spec, state, *row.SubscriptionID, row.UserID, groupID)
+}
+
+// writeGPT63Audit records one audit row per subscription and run. The rows
+// also drive cache invalidation after the run completes.
+func writeGPT63Audit(ctx context.Context, tx *sql.Tx, spec gpt63RecalcSpec, state *gpt63RecalcState, subscriptionID, userID, groupID int64) error {
+	result, err := tx.ExecContext(ctx, `
 		INSERT INTO audit_logs (actor_role, action, extra)
 		SELECT 'system', $1::text, jsonb_build_object('reason', $2::text, 'subscription_id', $3::bigint,
 			'user_id', $4::bigint, 'group_id', $5::bigint)
 		WHERE NOT EXISTS (
 			SELECT 1 FROM audit_logs WHERE action = $1::text AND extra->>'subscription_id' = $3::bigint::text
 		)
-	`, gpt63RecalcAuditAction, gpt63RecalcAuditReason, *row.SubscriptionID, row.UserID, groupID)
+	`, spec.auditAction, spec.auditReason, subscriptionID, userID, groupID)
 	if err != nil {
 		return fmt.Errorf("寫入訂閱用量稽核: %w", err)
 	}
 	added, err := result.RowsAffected()
 	state.Adjusted += added
 	return err
+}
+
+func gpt63WindowIncrease(createdAt time.Time, windowStart *time.Time, add float64) (float64, bool) {
+	if windowStart == nil || createdAt.Before(*windowStart) {
+		return 0, false
+	}
+	return add, true
 }
 
 func gpt63WindowReduction(createdAt time.Time, windowStart *time.Time, usage, diff float64) (float64, bool) {
@@ -460,7 +555,7 @@ func (r *GPT63AstraRecalculation) invalidateCaches(ctx context.Context, conn *sq
 		rows, err := conn.QueryContext(queryCtx, `
 			SELECT id, (extra->>'user_id')::bigint, (extra->>'group_id')::bigint
 			FROM audit_logs WHERE action = $1 AND id > $2 ORDER BY id LIMIT $3
-		`, gpt63RecalcAuditAction, after, gpt63RecalcBatchSize)
+		`, r.spec.auditAction, after, gpt63RecalcBatchSize)
 		if err != nil {
 			cancel()
 			return err
