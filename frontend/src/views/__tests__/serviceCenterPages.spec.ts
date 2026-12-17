@@ -183,6 +183,17 @@ describe('dedicated Dynamic 5h pages', () => {
     wrapper.unmount()
   })
 
+  it('refreshes usage on the service center usage tab', async () => {
+    getUserStatus.mockResolvedValue({ enabled: false })
+    const wrapper = mount(UserServiceCenterView, { global })
+    await flushPromises()
+    expect(getUserStatus).toHaveBeenCalledTimes(1)
+    await wrapper.get('header button').trigger('click')
+    await flushPromises()
+    expect(getUserStatus).toHaveBeenCalledTimes(2)
+    wrapper.unmount()
+  })
+
   it('allows usage above 100% outside peak and keeps setup in the same page', async () => {
     getUserStatus.mockResolvedValueOnce({
       enabled: true,

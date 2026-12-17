@@ -6,8 +6,8 @@
           <h1 class="text-2xl font-bold text-gray-900 dark:text-white">{{ t('serviceCenter.title') }}</h1>
           <p class="mt-1 text-sm text-gray-500 dark:text-gray-400">{{ t('serviceCenter.description') }}</p>
         </div>
-        <button v-if="tab !== 'ranking'" class="btn btn-secondary inline-flex h-9 w-9 items-center justify-center" :disabled="loading" :title="t('dynamic5h.refresh')" @click="load">
-          <Icon name="refresh" size="sm" :class="{ 'animate-spin': loading }" />
+        <button v-if="tab !== 'ranking'" type="button" class="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg bg-gray-100 text-gray-500 transition-colors hover:bg-gray-200 dark:bg-dark-700 dark:text-gray-400 dark:hover:bg-dark-600" :disabled="refreshingCenter" :title="t('common.refresh')" :aria-label="t('common.refresh')" @click="refreshCenter">
+          <Icon name="refresh" size="sm" :stroke-width="2" :class="{ 'animate-spin': refreshingCenter }" />
         </button>
       </header>
       <div class="flex flex-wrap gap-3" role="tablist" :aria-label="t('serviceCenter.title')">
@@ -544,6 +544,12 @@ const stateClass = computed(() => status.value?.state === 'peak' ? 'bg-amber-100
 const warningClass = computed(() => ({ limited: 'text-red-600', borrowed: 'text-amber-600', warning: 'text-amber-500', normal: 'text-emerald-600' }[status.value?.warning_level || 'normal']))
 const formatTime = (value?: string) => value ? new Date(value).toLocaleString('zh-CN', { hour12: false }) : t('dynamic5h.now')
 const load = async () => { if (loading.value) return; loading.value = true; try { status.value = await getDynamic5hPressure() } catch { app.showError('加载服务状态失败') } finally { loading.value = false } }
+const refreshingCenter = computed(() => tab.value === 'setup' ? setupLoading.value || setupBusy.value : loading.value)
+function refreshCenter() {
+  if (refreshingCenter.value) return
+  if (tab.value === 'setup') void loadSetup()
+  else void load()
+}
 
 onMounted(() => { void load(); void loadSetup(); if (tab.value === 'ranking') void loadRanking(1); timer = setInterval(() => void load(), 30_000) })
 onBeforeUnmount(() => { if (timer) clearInterval(timer) })

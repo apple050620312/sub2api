@@ -16,7 +16,10 @@ import (
 
 const panelCustomCSSKey = "panel_custom_css"
 const builtInPanelCSSID = "builtin-design"
-const previousBuiltInPanelCSSHash = "af19acdcd9d1ae3ec7e4f1ec8b1ca4c2027e9b0d01d441c58c5e42e24d98b371"
+const (
+	firstBuiltInPanelCSSHash  = "af19acdcd9d1ae3ec7e4f1ec8b1ca4c2027e9b0d01d441c58c5e42e24d98b371"
+	secondBuiltInPanelCSSHash = "057f4b2519993880fa285bdf1e4809c1bfdd83ce4709750533b142d0176e4888"
+)
 
 //go:embed assets/panel-design-theme.css
 var builtInPanelCSS string
@@ -54,7 +57,11 @@ func normalizePanelCustomCSS(settings PanelCustomCSS) PanelCustomCSS {
 	settings.CSS = ""
 	for index := range settings.Files {
 		file := &settings.Files[index]
-		if file.ID == builtInPanelCSSID && fmt.Sprintf("%x", sha256.Sum256([]byte(file.CSS))) == previousBuiltInPanelCSSHash {
+		if file.ID != builtInPanelCSSID {
+			continue
+		}
+		hash := fmt.Sprintf("%x", sha256.Sum256([]byte(file.CSS)))
+		if hash == firstBuiltInPanelCSSHash || hash == secondBuiltInPanelCSSHash {
 			// Upgrade only the exact old preset; preserve any user edits and its enabled state.
 			file.CSS = builtInPanelCSS
 		}

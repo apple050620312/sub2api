@@ -12,6 +12,9 @@ import (
 //go:embed testdata/panel-design-theme-v1.css
 var previousBuiltInPanelCSS string
 
+//go:embed testdata/panel-design-theme-v2.css
+var secondBuiltInPanelCSS string
+
 func TestPanelCustomCSSUpdatesOnlyUnchangedBuiltInTheme(t *testing.T) {
 	old := PanelCustomCSSFile{ID: builtInPanelCSSID, Name: "My theme", Enabled: true, CSS: previousBuiltInPanelCSS}
 	custom := PanelCustomCSSFile{ID: "extra", Name: "extra.css", Enabled: true, CSS: ".card { color: red }"}
@@ -20,6 +23,11 @@ func TestPanelCustomCSSUpdatesOnlyUnchangedBuiltInTheme(t *testing.T) {
 	require.Equal(t, builtInPanelCSS, upgraded.Files[1].CSS)
 	require.Equal(t, old.Name, upgraded.Files[1].Name)
 	require.True(t, upgraded.Files[1].Enabled)
+
+	old.CSS = secondBuiltInPanelCSS
+	upgraded = normalizePanelCustomCSS(PanelCustomCSS{Version: 2, Files: []PanelCustomCSSFile{old}})
+	require.Equal(t, builtInPanelCSS, upgraded.Files[0].CSS)
+	require.True(t, upgraded.Files[0].Enabled)
 
 	old.CSS += "\n/* user modification */"
 	modified := normalizePanelCustomCSS(PanelCustomCSS{Version: 2, Files: []PanelCustomCSSFile{old}})

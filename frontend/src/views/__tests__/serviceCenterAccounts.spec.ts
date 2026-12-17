@@ -46,6 +46,17 @@ function mountAdmin(options: Parameters<typeof mount>[1], tab = 'accounts') {
 }
 
 describe('service center account management', () => {
+  it('refreshes account and key details from the setup tab', async () => {
+    const wrapper = mount(ServiceSetupPanel, { global })
+    await flushPromises()
+    expect(api.userOverview).toHaveBeenCalledTimes(1)
+    await wrapper.get('header button').trigger('click')
+    await flushPromises()
+    expect(api.userOverview).toHaveBeenCalledTimes(2)
+    expect(api.listKeys).toHaveBeenCalledTimes(2)
+    wrapper.unmount()
+  })
+
   it('reauthorizes an existing failed account through its named dialog', async () => {
     api.userOverview.mockResolvedValueOnce({ accounts: [{ ...account, status: 'error' }], account_units: 0, subscriptions: [], ready_for_key: false, ready_for_account: false, config })
     vi.spyOn(window, 'open').mockReturnValueOnce(null)

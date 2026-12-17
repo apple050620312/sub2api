@@ -129,6 +129,9 @@ scripts
 code-reviews/
 AGENTS.md
 !AGENTS.md
+DESIGN.md
+frontend/tmp-theme-preview.html
+frontend/tmp-theme-preview.ts
 backend/cmd/server/server
 deploy/docker-compose.override.yml
 .gocache/

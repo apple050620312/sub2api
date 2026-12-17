@@ -1,0 +1,269 @@
+@import url('https://fonts.googleapis.com/css2?family=Host+Grotesk:wght@400;500;600;700&family=Noto+Sans+SC:wght@400;500;600;700&display=swap');
+
+/* 全站主題：淺色以藍白為主，深色使用黑白與狀態色。 */
+:root {
+  --design-bg: #ffffff;
+  --design-surface: #f7f6f6;
+  --design-raised: #ffffff;
+  --design-hover: #efeff2;
+  --design-text: #201f20;
+  --design-secondary: #494949;
+  --design-muted: #606060;
+  --design-line: #e0e0df;
+  --design-accent: #2e5bff;
+  --design-accent-text: #2e5bff;
+  --design-accent-soft: #e9edff;
+  --design-action-text: #fcfcfd;
+  --design-card-radius: 8px;
+  --design-control-radius: 8px;
+  --design-shadow: 0 12px 32px rgb(20 19 20 / 8%);
+  color-scheme: light;
+}
+
+html.dark {
+  --design-bg: #000000;
+  --design-surface: #0b0b0b;
+  --design-raised: #111111;
+  --design-hover: #1d1d1d;
+  --design-text: #f9f8f9;
+  --design-secondary: #e5e5e4;
+  --design-muted: #d6d6d5;
+  --design-line: #303030;
+  --design-accent: #ededed;
+  --design-accent-text: #f9f8f9;
+  --design-accent-soft: #1d1d1d;
+  --design-action-text: #040404;
+  --design-card-radius: 0px;
+  --design-control-radius: 0px;
+  --design-shadow: 0 16px 48px rgb(0 0 0 / 55%);
+  color-scheme: dark;
+}
+
+body, button, input, select, textarea {
+  font-family: 'Host Grotesk', 'Noto Sans SC', 'Microsoft YaHei', 'PingFang SC', system-ui, sans-serif;
+}
+
+body, #app > .min-h-screen {
+  background: var(--design-bg) !important;
+  color: var(--design-text);
+}
+
+.bg-mesh-gradient {
+  background: none !important;
+}
+
+/* 覆蓋 Sub2API 頁面常用的中性背景，狀態色維持可辨識。 */
+:where(#app, .modal-content, .select-dropdown-portal) :is(.bg-white, .bg-white\/80, .bg-white\/70),
+html.dark :where(#app, .modal-content, .select-dropdown-portal) :is([class~='dark:bg-dark-800'], [class~='dark:bg-dark-900']) {
+  background-color: var(--design-raised) !important;
+}
+
+:where(#app, .modal-content, .select-dropdown-portal) :is(.bg-gray-50, .bg-gray-50\/50),
+html.dark :where(#app, .modal-content, .select-dropdown-portal) :is([class~='dark:bg-dark-700/50'], [class~='dark:bg-dark-800/50'], [class~='dark:bg-dark-950']) {
+  background-color: var(--design-surface) !important;
+}
+
+:where(#app, .modal-content, .select-dropdown-portal) :is(.bg-gray-100, .bg-gray-200),
+html.dark :where(#app, .modal-content, .select-dropdown-portal) :is([class~='dark:bg-dark-600'], [class~='dark:bg-dark-700']) {
+  background-color: var(--design-hover) !important;
+}
+
+:where(#app, .modal-content, .select-dropdown-portal) :is(.text-gray-900, .text-gray-800, .text-gray-700),
+html.dark :where(#app, .modal-content, .select-dropdown-portal) :is([class~='dark:text-white'], [class~='dark:text-gray-100'], [class~='dark:text-gray-200']) {
+  color: var(--design-text) !important;
+}
+
+:where(#app, .modal-content, .select-dropdown-portal) :is(.text-gray-600, .text-gray-500, .text-gray-400),
+html.dark :where(#app, .modal-content, .select-dropdown-portal) :is([class~='dark:text-gray-300'], [class~='dark:text-gray-400'], [class~='dark:text-dark-300'], [class~='dark:text-dark-400'], [class~='dark:text-dark-500']) {
+  color: var(--design-muted) !important;
+}
+
+:where(#app, .modal-content, .select-dropdown-portal) :is(.text-primary-400, .text-primary-500, .text-primary-600, .text-primary-700, .text-primary-800),
+html.dark :where(#app, .modal-content, .select-dropdown-portal) :is([class~='dark:text-primary-300'], [class~='dark:text-primary-400']) {
+  color: var(--design-accent-text) !important;
+}
+
+:where(#app, .modal-content, .select-dropdown-portal) :is(.bg-primary-50, .bg-primary-100, .bg-primary-200),
+html.dark :where(#app, .modal-content, .select-dropdown-portal) :is([class~='dark:bg-primary-900/20'], [class~='dark:bg-primary-900/30']) {
+  background-color: var(--design-accent-soft) !important;
+}
+
+:where(#app, .modal-content, .select-dropdown-portal) :is(.bg-primary-500, .bg-primary-600) {
+  background-color: var(--design-accent) !important;
+}
+
+/* 側欄、標頭與主要容器。 */
+.sidebar, .glass, .glass-card, .modal-content, .select-dropdown-portal {
+  background: var(--design-raised) !important;
+  border-color: var(--design-line) !important;
+  color: var(--design-text);
+  box-shadow: none !important;
+  backdrop-filter: none !important;
+}
+
+.sidebar, .sidebar-header, .card-header, .card-footer, .modal-header, .modal-footer {
+  border-color: var(--design-line) !important;
+}
+
+.sidebar-logo {
+  box-shadow: none !important;
+}
+
+.card, .card-glass, .stat-card, .table-container {
+  background: var(--design-surface) !important;
+  border: 1px solid var(--design-line) !important;
+  border-radius: var(--design-card-radius) !important;
+  box-shadow: none !important;
+  backdrop-filter: none !important;
+}
+
+.card-hover:hover {
+  transform: none !important;
+  border-color: var(--design-muted) !important;
+  box-shadow: none !important;
+}
+
+main h1, main h2, main h3, .sidebar-header, .modal-title {
+  color: var(--design-text) !important;
+  letter-spacing: -0.025em;
+}
+
+main h1 {
+  font-size: clamp(1.875rem, 2.5vw, 2.5rem) !important;
+  font-weight: 500 !important;
+  line-height: 1.15 !important;
+}
+
+main h2, main h3 {
+  font-weight: 600 !important;
+}
+
+.sidebar-link, .sidebar-section-title, .input-label, .input-hint {
+  color: var(--design-secondary) !important;
+}
+
+.sidebar-link {
+  border-radius: 9999px !important;
+}
+
+.sidebar-link:hover, .sidebar-link-active {
+  background: var(--design-accent-soft) !important;
+  color: var(--design-accent-text) !important;
+}
+
+/* 原有按鈕元件保留行為，統一成膠囊形與設計稿的主色。 */
+.btn, .btn-icon {
+  border-radius: 9999px !important;
+  box-shadow: none !important;
+}
+
+.btn-primary, button.bg-primary-600, button.bg-primary-500 {
+  background: var(--design-accent) !important;
+  background-image: none !important;
+  border-color: var(--design-accent) !important;
+  color: var(--design-action-text) !important;
+}
+
+.btn-secondary {
+  background: var(--design-raised) !important;
+  border-color: var(--design-line) !important;
+  color: var(--design-text) !important;
+}
+
+.btn-ghost {
+  color: var(--design-secondary) !important;
+}
+
+.btn-primary:hover { filter: brightness(0.91); }
+.btn-secondary:hover, .btn-ghost:hover { background: var(--design-hover) !important; }
+.btn:disabled { filter: none; }
+
+.btn-danger, .btn-success, .btn-warning {
+  background-image: none !important;
+  color: #ffffff !important;
+}
+.btn-danger { background-color: #bd2b32 !important; }
+.btn-success { background-color: #167247 !important; }
+.btn-warning { background-color: #875406 !important; }
+
+[role='switch'] > span {
+  background-color: #ffffff !important;
+}
+
+html.dark [role='switch'][aria-checked='true'] > span {
+  background-color: #040404 !important;
+}
+
+/* 表單、選單與彈窗。 */
+.input, .select-trigger, .select-search-input {
+  background: var(--design-raised) !important;
+  border-color: var(--design-line) !important;
+  border-radius: var(--design-control-radius) !important;
+  color: var(--design-text) !important;
+  box-shadow: none !important;
+}
+
+.input::placeholder, .select-search-input::placeholder {
+  color: var(--design-muted) !important;
+  opacity: 1;
+}
+
+.input:disabled, .select-trigger-disabled {
+  background: var(--design-surface) !important;
+  color: var(--design-muted) !important;
+}
+
+.select-dropdown-portal, .modal-content {
+  border: 1px solid var(--design-line) !important;
+  border-radius: var(--design-card-radius) !important;
+  box-shadow: var(--design-shadow) !important;
+}
+
+.select-option, .select-value, .select-icon, .modal-body {
+  color: var(--design-text) !important;
+}
+
+.select-option:hover, .select-option-selected, .select-option-highlighted {
+  background: var(--design-accent-soft) !important;
+  color: var(--design-accent-text) !important;
+}
+
+.select-search, .select-options, .modal-header, .modal-footer {
+  border-color: var(--design-line) !important;
+}
+
+/* 清楚分隔資料列，同時保留狀態徽章與可操作的表格控制項。 */
+.table-wrapper, .table-container, .table, .table-wrapper table {
+  background: var(--design-raised) !important;
+  border-color: var(--design-line) !important;
+}
+
+.table-wrapper thead, .table-wrapper th, .table thead, .table th,
+.table-wrapper .sticky-header-cell, .table-wrapper tbody .sticky-col {
+  background: var(--design-surface) !important;
+  border-color: var(--design-line) !important;
+  color: var(--design-secondary) !important;
+}
+
+.table-wrapper td, .table td {
+  border-color: var(--design-line) !important;
+}
+
+.table-wrapper tbody tr:hover, .table tbody tr:hover,
+.table-wrapper tbody tr:hover .sticky-col {
+  background: var(--design-hover) !important;
+}
+
+.btn:focus-visible, .btn-icon:focus-visible, .input:focus-visible,
+.select-trigger:focus-visible, .sidebar-link:focus-visible {
+  outline: 2px solid #2e5bff !important;
+  outline-offset: 2px;
+}
+
+html.dark :is(.btn, .btn-icon, .input, .select-trigger, .sidebar-link):focus-visible {
+  outline-color: #a3cfff !important;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .btn, .card, .sidebar-link { transition-duration: 0.01ms !important; }
+}
