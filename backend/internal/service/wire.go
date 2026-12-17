@@ -225,12 +225,6 @@ func ProvideOpenAIQuotaAutoResetService(
 	return service
 }
 
-func ProvideServicePoolResetService(onboarding *ServiceCenterService) *ServicePoolResetService {
-	svc := NewServicePoolResetService(onboarding)
-	svc.Start()
-	return svc
-}
-
 func ProvideAccountUsageService(
 	accountRepo AccountRepository,
 	usageLogRepo UsageLogRepository,
@@ -925,7 +919,6 @@ var ProviderSet = wire.NewSet(
 	ProvideOpenAITokenProvider,
 	ProvideOpenAIQuotaService,
 	ProvideOpenAIQuotaAutoResetService,
-	ProvideServicePoolResetService,
 	ProvideGrokQuotaService,
 	ProvideCNProviderQuotaService,
 	ProvideCNProviderBalanceService,

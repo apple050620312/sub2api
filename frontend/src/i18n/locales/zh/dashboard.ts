@@ -63,7 +63,40 @@ export default {
     title: '服务中心',
     adminTitle: '服务管理',
     description: '在同一页面完成账号接入、使用配置和滚动用量查看。',
-    setupTitle: '新手引导'
+    setupTitle: '新手引导',
+    subscriptions: {
+      tab: '订阅管理',
+      title: '订阅管理',
+      description: '查询订阅并切换到同平台的其他分组。',
+      searchUser: '搜索用户',
+      searchError: '搜索用户失败',
+      user: '用户',
+      group: '分组',
+      status: '状态',
+      actions: '操作'
+    },
+    appearance: {
+      tab: '外观',
+      title: '自定义 CSS',
+      description: '自定义所有用户面板的外观。',
+      enabled: '启用自定义 CSS',
+      enabledHint: '保存的样式将应用于整个面板。',
+      editor: '样式表',
+      limit: '仅支持 CSS，大小上限为 256 KiB。',
+      preview: '预览',
+      stopPreview: '停止预览',
+      previewHint: '保存前，预览只影响当前浏览器。',
+      import: '导入',
+      export: '导出',
+      save: '保存',
+      saving: '保存中…',
+      saved: '自定义 CSS 已保存',
+      loadError: '加载自定义 CSS 失败',
+      saveError: '保存自定义 CSS 失败',
+      importError: '导入 CSS 文件失败',
+      tooLarge: '样式表超过 256 KiB',
+      recovery: '如果样式隐藏了控件，请使用此救援链接：'
+    }
   },
 
   dynamic5h: {

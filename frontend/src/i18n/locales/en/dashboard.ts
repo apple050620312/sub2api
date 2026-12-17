@@ -63,7 +63,40 @@ export default {
     title: 'Service center',
     adminTitle: 'Service management',
     description: 'Manage account access, setup and rolling usage in one place.',
-    setupTitle: 'Setup guide'
+    setupTitle: 'Setup guide',
+    subscriptions: {
+      tab: 'Subscriptions',
+      title: 'Subscription management',
+      description: 'Find subscriptions and switch their group within the same platform.',
+      searchUser: 'Search users',
+      searchError: 'Failed to search users',
+      user: 'User',
+      group: 'Group',
+      status: 'Status',
+      actions: 'Actions'
+    },
+    appearance: {
+      tab: 'Appearance',
+      title: 'Custom CSS',
+      description: 'Customize the appearance of the panel for all users.',
+      enabled: 'Enable custom CSS',
+      enabledHint: 'The saved stylesheet applies to the entire panel.',
+      editor: 'Stylesheet',
+      limit: 'CSS only; maximum size: 256 KiB.',
+      preview: 'Preview',
+      stopPreview: 'Stop preview',
+      previewHint: 'The preview only affects this browser until you save.',
+      import: 'Import',
+      export: 'Export',
+      save: 'Save',
+      saving: 'Saving…',
+      saved: 'Custom CSS saved',
+      loadError: 'Failed to load custom CSS',
+      saveError: 'Failed to save custom CSS',
+      importError: 'Failed to import the CSS file',
+      tooLarge: 'The stylesheet exceeds 256 KiB',
+      recovery: 'If your stylesheet hides the controls, use this recovery link:'
+    }
   },
 
   dynamic5h: {

@@ -2,20 +2,6 @@
   <AppLayout>
     <TablePageLayout>
       <template #filters>
-        <div
-          v-if="platformConflicts.length"
-          data-test="platform-conflicts"
-          class="mb-4 rounded-lg border border-amber-300 bg-amber-50 p-3 text-sm text-amber-800 dark:border-amber-700 dark:bg-amber-900/20 dark:text-amber-300"
-        >
-          <p class="font-medium">{{ t('admin.subscriptions.platformConflicts.title') }}</p>
-          <p class="mb-1 text-xs">{{ t('admin.subscriptions.platformConflicts.hint') }}</p>
-          <ul class="list-disc pl-5">
-            <li v-for="conflict in platformConflicts" :key="`${conflict.user_id}-${conflict.platform}`">
-              {{ conflict.user_email || conflict.user_id }} · {{ conflict.platform }} ·
-              {{ conflict.subscriptions.map((sub) => `#${sub.id}`).join(', ') }}
-            </li>
-          </ul>
-        </div>
         <!-- Top Toolbar: Left (search + filters) / Right (actions) -->
         <div class="flex flex-wrap items-start justify-between gap-4">
           <!-- Left: Fuzzy user search + filters (wrap to multiple lines) -->
@@ -458,15 +444,6 @@
                 <span class="text-xs">{{ t('admin.subscriptions.revoke') }}</span>
               </button>
               <button
-                v-if="row.status === 'active' || row.status === 'expired'"
-                :data-test="`switch-group-${row.id}`"
-                @click="openSwitchGroup(row)"
-                class="flex flex-col items-center gap-0.5 rounded-lg p-1.5 text-gray-500 transition-colors hover:bg-purple-50 hover:text-purple-600 dark:hover:bg-purple-900/20 dark:hover:text-purple-400"
-              >
-                <Icon name="swap" size="sm" />
-                <span class="text-xs">{{ t('admin.subscriptions.switchGroup.action') }}</span>
-              </button>
-              <button
                 v-if="row.status === 'revoked'"
                 @click="handleRestore(row)"
                 class="flex flex-col items-center gap-0.5 rounded-lg p-1.5 text-gray-500 transition-colors hover:bg-green-50 hover:text-green-600 dark:hover:bg-green-900/20 dark:hover:text-green-400"
@@ -679,70 +656,6 @@
       </template>
     </BaseDialog>
 
-    <!-- Switch Group Modal -->
-    <BaseDialog
-      :show="showSwitchGroupModal"
-      :title="t('admin.subscriptions.switchGroup.title')"
-      width="narrow"
-      @close="closeSwitchGroup"
-    >
-      <form
-        v-if="switchingSubscription"
-        id="switch-group-form"
-        @submit.prevent="submitSwitchGroup"
-        class="space-y-4"
-      >
-        <p class="text-sm text-gray-600 dark:text-gray-400">
-          {{ t('admin.subscriptions.switchGroup.description') }}
-          <span class="font-medium text-gray-900 dark:text-white">{{ switchingSubscription.user?.email }}</span>
-        </p>
-        <div>
-          <label class="input-label">{{ t('admin.subscriptions.switchGroup.target') }}</label>
-          <select v-model.number="switchGroupForm.groupId" data-test="switch-group-select" class="input" required>
-            <option :value="0" disabled>{{ t('admin.subscriptions.switchGroup.selectTarget') }}</option>
-            <option
-              v-for="group in switchGroupTargets"
-              :key="group.id"
-              :value="group.id"
-              data-test="switch-group-option"
-            >
-              {{ group.name }}
-            </option>
-          </select>
-        </div>
-        <div v-if="switchTargetGroup" class="rounded-lg bg-gray-50 p-3 text-sm dark:bg-dark-700">
-          <p class="mb-1 text-gray-600 dark:text-gray-400">{{ t('admin.subscriptions.switchGroup.usageVsLimit') }}</p>
-          <p
-            v-for="window in switchUsageWindows"
-            :key="window.key"
-            :class="window.over ? 'text-red-600 dark:text-red-400' : 'text-gray-900 dark:text-white'"
-            :data-test="window.over ? 'switch-group-over-limit' : undefined"
-          >
-            {{ t(`admin.subscriptions.switchGroup.${window.key}`) }}: ${{ window.used.toFixed(2) }} /
-            {{ window.limit == null ? t('admin.subscriptions.switchGroup.unlimited') : `$${window.limit.toFixed(2)}` }}
-          </p>
-          <p class="mt-2 text-xs text-gray-500 dark:text-gray-400">{{ t('admin.subscriptions.switchGroup.keysHint') }}</p>
-        </div>
-        <div>
-          <label class="input-label">{{ t('admin.subscriptions.switchGroup.notes') }}</label>
-          <input v-model="switchGroupForm.notes" type="text" class="input" />
-        </div>
-      </form>
-      <template #footer>
-        <div class="flex justify-end gap-3">
-          <button @click="closeSwitchGroup" type="button" class="btn btn-secondary">{{ t('common.cancel') }}</button>
-          <button
-            type="submit"
-            form="switch-group-form"
-            :disabled="submitting || !switchGroupForm.groupId"
-            class="btn btn-primary"
-          >
-            {{ t('admin.subscriptions.switchGroup.confirm') }}
-          </button>
-        </div>
-      </template>
-    </BaseDialog>
-
     <!-- Adjust Subscription Modal -->
     <BaseDialog
       :show="showExtendModal"
@@ -933,7 +846,7 @@ import { useAppStore } from '@/stores/app'
 import { adminAPI } from '@/api/admin'
 import type { AdminUser, UserSubscription, Group, GroupPlatform, SubscriptionType } from '@/types'
 import type { SimpleUser } from '@/api/admin/usage'
-import type { SubscriptionBulkAction, SubscriptionBulkActionResult, BulkAssignSubscriptionResult, SubscriptionPlatformConflict } from '@/api/admin/subscriptions'
+import type { SubscriptionBulkAction, SubscriptionBulkActionResult, BulkAssignSubscriptionResult } from '@/api/admin/subscriptions'
 import { useTableSelection } from '@/composables/useTableSelection'
 import BulkSubscriptionActionDialog from '@/components/admin/subscription/BulkSubscriptionActionDialog.vue'
 import type { Column } from '@/components/common/types'
@@ -1263,73 +1176,6 @@ const loadSubscriptions = async () => {
       loading.value = false
       abortController = null
     }
-  }
-}
-
-// Switch group: move a subscription to another subscription group on the same platform.
-const showSwitchGroupModal = ref(false)
-const switchingSubscription = ref<UserSubscription | null>(null)
-const switchGroupForm = reactive({ groupId: 0, notes: '' })
-const platformConflicts = ref<SubscriptionPlatformConflict[]>([])
-
-const switchGroupTargets = computed(() => {
-  const sub = switchingSubscription.value
-  if (!sub) return []
-  const platform = sub.group?.platform ?? groups.value.find((g) => g.id === sub.group_id)?.platform
-  return groups.value.filter(
-    (g) => g.id !== sub.group_id && g.platform === platform && g.subscription_type === 'subscription' && g.status === 'active'
-  )
-})
-const switchTargetGroup = computed(() => groups.value.find((g) => g.id === switchGroupForm.groupId) ?? null)
-const switchUsageWindows = computed(() => {
-  const sub = switchingSubscription.value
-  const target = switchTargetGroup.value
-  if (!sub || !target) return []
-  return [
-    { key: 'daily', used: sub.daily_usage_usd ?? 0, limit: target.daily_limit_usd ?? null },
-    { key: 'weekly', used: sub.weekly_usage_usd ?? 0, limit: target.weekly_limit_usd ?? null },
-    { key: 'monthly', used: sub.monthly_usage_usd ?? 0, limit: target.monthly_limit_usd ?? null }
-  ].map((w) => ({ ...w, over: w.limit != null && w.limit > 0 && w.used > w.limit }))
-})
-
-const openSwitchGroup = (subscription: UserSubscription) => {
-  switchingSubscription.value = subscription
-  const targets = switchGroupTargets.value
-  switchGroupForm.groupId = targets.length === 1 ? targets[0].id : 0
-  switchGroupForm.notes = ''
-  showSwitchGroupModal.value = true
-}
-
-const closeSwitchGroup = () => {
-  showSwitchGroupModal.value = false
-  switchingSubscription.value = null
-}
-
-const submitSwitchGroup = async () => {
-  if (!switchingSubscription.value || !switchGroupForm.groupId) return
-  submitting.value = true
-  try {
-    const result = await adminAPI.subscriptions.switchGroup(
-      switchingSubscription.value.id,
-      switchGroupForm.groupId,
-      switchGroupForm.notes
-    )
-    appStore.showSuccess(t('admin.subscriptions.switchGroup.success', { count: result.moved_api_keys }))
-    closeSwitchGroup()
-    loadSubscriptions()
-    loadPlatformConflicts()
-  } catch (error: any) {
-    appStore.showError(error?.message || t('admin.subscriptions.switchGroup.failed'))
-  } finally {
-    submitting.value = false
-  }
-}
-
-const loadPlatformConflicts = async () => {
-  try {
-    platformConflicts.value = (await adminAPI.subscriptions.listPlatformConflicts()) ?? []
-  } catch (error) {
-    console.error('Error loading subscription platform conflicts:', error)
   }
 }
 
@@ -1765,7 +1611,6 @@ onMounted(() => {
   loadSavedColumns()
   loadSubscriptions()
   loadGroups()
-  loadPlatformConflicts()
   document.addEventListener('click', handleClickOutside)
 })
 

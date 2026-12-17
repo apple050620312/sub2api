@@ -49,7 +49,6 @@ export interface OnboardingDiscordConfig {
 
 export interface ServiceCenterConfig {
   account_template_id?: number
-  pool_reset?: { enabled: boolean; channel_id: string; message: string }
   enabled: boolean
   discord: OnboardingDiscordConfig
   subscription_rules: Record<string, { group_id: number; validity_days: number }>

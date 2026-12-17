@@ -41,6 +41,21 @@ export async function getDiscordChannels(): Promise<Array<{ id: string; name: st
   return data
 }
 
+export interface PanelCustomCSS {
+  enabled: boolean
+  css: string
+}
+
+export async function getPanelCustomCSS(): Promise<PanelCustomCSS> {
+  const { data } = await apiClient.get<PanelCustomCSS>('/admin/onboarding/panel-css')
+  return data
+}
+
+export async function updatePanelCustomCSS(payload: PanelCustomCSS): Promise<PanelCustomCSS> {
+  const { data } = await apiClient.put<PanelCustomCSS>('/admin/onboarding/panel-css', payload)
+  return data
+}
+
 export const serviceCenterAPI = { getOverview, getConfig, updateConfig, bindAccount, unbindAccount, getDiscordMembers, bindDiscordMember, getDiscordChannels }
 export default serviceCenterAPI
 

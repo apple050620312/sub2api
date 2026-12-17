@@ -3,12 +3,13 @@ import { flushPromises, mount } from '@vue/test-utils'
 vi.mock('vue-router', () => ({ useRoute: () => ({ query: {} }) }))
 vi.mock('@/stores/app', () => ({ useAppStore: () => ({ showError: vi.fn(), showSuccess: vi.fn() }) }))
 
-const { getUserStatus, getAdminOverview, getPressureConfig, setPressureConfig, setPolicy } = vi.hoisted(() => ({
+const { getUserStatus, getAdminOverview, getPressureConfig, setPressureConfig, setPolicy, getRanking } = vi.hoisted(() => ({
   getUserStatus: vi.fn(),
   getAdminOverview: vi.fn(),
   getPressureConfig: vi.fn(),
   setPressureConfig: vi.fn(),
   setPolicy: vi.fn(),
+  getRanking: vi.fn(),
 }))
 
 vi.mock('vue-i18n', async () => {
@@ -17,6 +18,7 @@ vi.mock('vue-i18n', async () => {
 })
 vi.mock('@/api/serviceCenter', () => ({
   getDynamic5hPressure: getUserStatus,
+  getUserUsageRanking: getRanking,
   default: { getDynamic5hPressure: getUserStatus },
 }))
 vi.mock('@/api/admin/dashboard', () => ({
@@ -34,8 +36,6 @@ import AdminServiceManagementView from '@/views/admin/ServiceManagementView.vue'
 const global = {
   stubs: {
     AppLayout: { template: '<div><slot /></div>' },
-    ServiceSetupPanel: true,
-    ServiceManagementPanel: true,
     Icon: true,
     LoadingSpinner: true,
   },
@@ -44,6 +44,7 @@ const global = {
 describe('dedicated Dynamic 5h pages', () => {
   beforeEach(() => {
     vi.clearAllMocks()
+    getRanking.mockReset()
     getPressureConfig.mockResolvedValue({ peak_threshold: 1, normal_threshold: 0.9 })
   })
 
@@ -110,7 +111,7 @@ describe('dedicated Dynamic 5h pages', () => {
     expect(poolPanel.isVisible()).toBe(true)
     const fiveHour = poolPanel.find('[data-testid="pool-window-5h"]')
     const sevenDay = poolPanel.find('[data-testid="pool-window-7d"]')
-    expect(fiveHour.text()).toContain('40.0%')
+    expect(fiveHour.find('[role="progressbar"]').attributes('aria-valuetext')).toBe('40.0%')
     expect(fiveHour.text()).toContain('剩余可用 60.0%')
     expect(fiveHour.text()).toContain('2 个账号计入')
     expect(fiveHour.text()).toContain('另有 1 个可用账号缺少窗口数据')
@@ -158,7 +159,7 @@ describe('dedicated Dynamic 5h pages', () => {
     await flushPromises()
 
     expect(wrapper.text()).toContain('dynamic5h.limited')
-    expect(wrapper.text()).toContain('180.0%')
+    expect(wrapper.find('[role="progressbar"]').attributes('aria-valuetext')).toBe('180.0%')
     expect(wrapper.text()).toContain('0.0%')
     expect(wrapper.find('[role="progressbar"]').attributes('aria-valuenow')).toBe('100')
     wrapper.unmount()
@@ -200,9 +201,9 @@ describe('dedicated Dynamic 5h pages', () => {
     expect(wrapper.text()).toContain('dynamic5h.available')
     expect(wrapper.text()).not.toContain('dynamic5h.limited')
     expect(wrapper.text()).toContain('$21.00 / $15.00')
-    expect(wrapper.find('service-setup-panel-stub').isVisible()).toBe(false)
+    expect(wrapper.find('[data-panel-section="setup"]').isVisible()).toBe(false)
     await wrapper.findAll('[role="tab"]')[0]!.trigger('click')
-    expect(wrapper.find('service-setup-panel-stub').isVisible()).toBe(true)
+    expect(wrapper.find('[data-panel-section="setup"]').isVisible()).toBe(true)
     expect(wrapper.findAll('[role="tab"]')[0]!.attributes('aria-selected')).toBe('true')
     wrapper.unmount()
   })
@@ -287,9 +288,44 @@ describe('dedicated Dynamic 5h pages', () => {
     expect(wrapper.text()).not.toContain('idle after reset')
     expect(wrapper.text()).not.toContain('admin.pressure5hPage.accountDiagnostics')
     const tabs = wrapper.findAll('[role="tab"]')
-    expect(tabs.map(button => button.text())).toEqual(['dynamic5h.title', '用户与账号', 'Discord', '引导与订阅', '重置监测'])
-    await tabs[4]!.trigger('click')
-    expect(wrapper.find('service-management-panel-stub').attributes('panel')).toBe('reset')
+    expect(tabs.map(button => button.text())).toEqual(['dynamic5h.title', '用户与账号', 'Discord', '引导与订阅', 'serviceCenter.subscriptions.tab', 'serviceCenter.appearance.tab'])
+    wrapper.unmount()
+  })
+
+  it('loads the ranking on tab selection and preserves its anonymous names and precision', async () => {
+    getUserStatus.mockResolvedValue({ enabled: false })
+    getRanking.mockResolvedValueOnce({
+      items: [{ rank: 1, username: '使用者甲', actual_cost: 12.34567891 }, { rank: 2, username: '', actual_cost: 0 }],
+      page: 1, has_more: true, updated_at: '2026-12-16T00:00:00Z',
+    }).mockResolvedValueOnce({ items: [{ rank: 51, username: '使用者乙', actual_cost: 1 }], page: 2, has_more: false, updated_at: '2026-12-16T00:01:00Z' })
+    const wrapper = mount(UserServiceCenterView, { global })
+    await flushPromises()
+    await wrapper.findAll('[role="tab"]')[3]!.trigger('click')
+    await flushPromises()
+    expect(getRanking).toHaveBeenCalledWith(1)
+    expect(wrapper.text()).toContain('使用者甲')
+    expect(wrapper.text()).toContain('匿名使用者')
+    expect(wrapper.text()).toContain('$12.3457')
+    await wrapper.findAll('button').find(button => button.text() === '下一頁')!.trigger('click')
+    await flushPromises()
+    expect(getRanking).toHaveBeenLastCalledWith(2)
+    expect(wrapper.text()).toContain('使用者乙')
+    expect(wrapper.findAll('button').find(button => button.text() === '下一頁')!.attributes('disabled')).toBeDefined()
+    wrapper.unmount()
+  })
+
+  it('allows retry after a ranking error and distinguishes an empty result', async () => {
+    getUserStatus.mockResolvedValue({ enabled: false })
+    getRanking.mockRejectedValueOnce(new Error('offline')).mockResolvedValueOnce({ items: [], page: 1, has_more: false, updated_at: '2026-12-16T00:00:00Z' })
+    const wrapper = mount(UserServiceCenterView, { global })
+    await flushPromises()
+    await wrapper.findAll('[role="tab"]')[3]!.trigger('click')
+    await flushPromises()
+    expect(wrapper.find('[role="alert"]').text()).toContain('載入排行失敗')
+    await wrapper.findAll('button').find(button => button.text() === '重新整理')!.trigger('click')
+    await flushPromises()
+    expect(wrapper.find('[role="alert"]').exists()).toBe(false)
+    expect(wrapper.text()).toContain('目前沒有使用紀錄')
     wrapper.unmount()
   })
 })

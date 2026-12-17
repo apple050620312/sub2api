@@ -127,12 +127,13 @@ type ServiceCenterOverview struct {
 }
 
 type ServiceManagementUser struct {
-	UserID       int64                     `json:"user_id"`
-	Email        string                    `json:"email"`
-	Username     string                    `json:"username"`
-	Discord      *OnboardingDiscordBinding `json:"discord,omitempty"`
-	Accounts     []ServiceAccountSummary   `json:"accounts"`
-	AccountUnits int                       `json:"account_units"`
+	UserID        int64                        `json:"user_id"`
+	Email         string                       `json:"email"`
+	Username      string                       `json:"username"`
+	Discord       *OnboardingDiscordBinding    `json:"discord,omitempty"`
+	Accounts      []ServiceAccountSummary      `json:"accounts"`
+	AccountUnits  int                          `json:"account_units"`
+	Subscriptions []ServiceSubscriptionSummary `json:"subscriptions"`
 }
 
 type ServiceManagementOverview struct {
@@ -258,9 +259,9 @@ func (s *ServiceCenterService) UpdateConfig(ctx context.Context, next ServiceCen
 			return ServiceCenterConfig{}, err
 		}
 	}
-	if err := validateServicePoolResetConfig(next.PoolReset, next.Discord, current.Discord); err != nil {
-		return ServiceCenterConfig{}, err
-	}
+	// Pool reset monitoring is retired. Preserve any legacy value while the
+	// remaining service-center settings are edited.
+	next.PoolReset = current.PoolReset
 	if next.SubscriptionRules == nil {
 		next.SubscriptionRules = current.SubscriptionRules
 	}
@@ -284,9 +285,6 @@ func (s *ServiceCenterService) UpdateConfig(ctx context.Context, next ServiceCen
 	}
 	if strings.TrimSpace(next.Discord.BotToken) == "" {
 		next.Discord.BotToken = current.Discord.BotToken
-	}
-	if err := s.validateResetChannel(ctx, next.PoolReset, next.Discord); err != nil {
-		return ServiceCenterConfig{}, err
 	}
 	stored := serviceCenterStoredConfig{ServiceCenterConfig: next}
 	if next.Discord.ClientSecret != "" {
@@ -317,14 +315,6 @@ func (s *ServiceCenterService) UpdateConfig(ctx context.Context, next ServiceCen
 	}
 	defer func() { _ = tx.Rollback() }()
 	ctx = dbent.NewTxContext(ctx, tx)
-	if next.PoolReset.Enabled != current.PoolReset.Enabled {
-		if _, err := tx.Client().ExecContext(ctx, `UPDATE service_pool_reset_monitor SET monitor_since=NOW(),version=version+1 WHERE id=1`); err != nil {
-			return ServiceCenterConfig{}, err
-		}
-		if _, err := tx.Client().ExecContext(ctx, `UPDATE service_pool_reset_state SET next_check_at=NOW(),state=state #- '{monitor,pending}' #- '{status,pending_until}' WHERE id=1`); err != nil {
-			return ServiceCenterConfig{}, err
-		}
-	}
 	if _, err := tx.Client().ExecContext(ctx, `UPDATE onboarding_config SET config = $1::jsonb, updated_at = NOW() WHERE id = 1`, payload); err != nil {
 		return ServiceCenterConfig{}, err
 	}
@@ -1102,16 +1092,24 @@ func (s *ServiceCenterService) AdminOverview(ctx context.Context) (*ServiceManag
 			overview.TemplateAccounts = append(overview.TemplateAccounts, onboardingAccountSummary(account))
 		}
 	}
-	overview.PoolResetStatus, err = s.poolResetStatus(ctx)
-	if err != nil {
-		return nil, err
-	}
 	for _, user := range users {
 		summaries := accountsByOwner[user.ID]
 		if summaries == nil {
 			summaries = []ServiceAccountSummary{}
 		}
-		overview.Users = append(overview.Users, ServiceManagementUser{UserID: user.ID, Email: user.Email, Username: user.Username, Discord: bindingMap[user.ID], Accounts: summaries, AccountUnits: unitsByOwner[user.ID]})
+		managedSubscriptions := make([]ServiceSubscriptionSummary, 0)
+		if s.subscriptions != nil {
+			subscriptions, listErr := s.subscriptions.ListUserSubscriptions(ctx, user.ID)
+			if listErr != nil {
+				return nil, listErr
+			}
+			for _, subscription := range subscriptions {
+				if strings.HasPrefix(subscription.Notes, onboardingManagedNotes+":") && subscription.Group != nil {
+					managedSubscriptions = append(managedSubscriptions, ServiceSubscriptionSummary{GroupName: subscription.Group.Name, Status: subscription.Status, ExpiresAt: subscription.ExpiresAt})
+				}
+			}
+		}
+		overview.Users = append(overview.Users, ServiceManagementUser{UserID: user.ID, Email: user.Email, Username: user.Username, Discord: bindingMap[user.ID], Accounts: summaries, AccountUnits: unitsByOwner[user.ID], Subscriptions: managedSubscriptions})
 	}
 	if accountsByOwner[0] != nil {
 		overview.UnassignedAccounts = accountsByOwner[0]

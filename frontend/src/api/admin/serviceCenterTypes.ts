@@ -16,6 +16,7 @@ export interface ServiceManagementUser {
   discord?: OnboardingDiscordBinding
   accounts: ServiceAccountSummary[]
   account_units: number
+  subscriptions: Array<{ group_name: string; status: string; expires_at: string }>
 }
 
 export interface ServiceManagementOverview {
@@ -23,16 +24,5 @@ export interface ServiceManagementOverview {
   users: ServiceManagementUser[]
   unassigned_accounts: ServiceAccountSummary[]
   template_accounts?: ServiceAccountSummary[]
-  pool_reset_status?: {
-    checked_at?: string
-    phase: string
-    last_error?: string
-    pending_until?: string
-    cooldown_until?: string
-    last_reset_at?: string
-    last_reset_kind?: string
-    affected_subscriptions: number
-    notification_state?: string
-  }
 }
 

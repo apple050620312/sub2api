@@ -14,7 +14,7 @@
         <button role="tab" :aria-selected="tab === 'setup'" :class="tab === 'setup' ? 'btn btn-primary' : 'btn btn-secondary'" @click="tab = 'setup'">{{ t('serviceCenter.setupTitle') }}</button>
         <button role="tab" :aria-selected="tab === 'usage'" :class="tab === 'usage' ? 'btn btn-primary' : 'btn btn-secondary'" @click="tab = 'usage'">{{ t('dynamic5h.title') }}</button>
         <button role="tab" :aria-selected="tab === 'pool'" :class="tab === 'pool' ? 'btn btn-primary' : 'btn btn-secondary'" @click="tab = 'pool'">号池总览</button>
-        <button role="tab" :aria-selected="tab === 'ranking'" :class="tab === 'ranking' ? 'btn btn-primary' : 'btn btn-secondary'" @click="tab = 'ranking'">使用額度排行</button>
+        <button role="tab" :aria-selected="tab === 'ranking'" :class="tab === 'ranking' ? 'btn btn-primary' : 'btn btn-secondary'" @click="openRanking">使用額度排行</button>
       </div>
       <div v-show="tab === 'usage'" class="space-y-8" role="tabpanel">
       <div v-if="loading && !status" class="flex justify-center py-16"><LoadingSpinner /></div>
@@ -28,7 +28,9 @@
               <span v-if="status.currently_limited" class="rounded-full bg-red-100 px-3 py-1 text-sm font-semibold text-red-700 dark:bg-red-900/30 dark:text-red-300">{{ t('dynamic5h.limited') }}</span>
               <span v-else class="rounded-full bg-emerald-100 px-3 py-1 text-sm font-semibold text-emerald-700 dark:bg-emerald-900/30 dark:text-emerald-300">{{ t('dynamic5h.available') }}</span>
             </div>
-            <UsageWindowBar :label="t('dynamic5h.usage')" :value="status.usage_percent" />
+            <div role="progressbar" :aria-label="t('dynamic5h.usage')" aria-valuemin="0" aria-valuemax="100" :aria-valuenow="Math.min(Math.max(status.usage_percent, 0), 100)" :aria-valuetext="`${status.usage_percent.toFixed(1)}%`">
+              <UsageProgressBar :label="t('dynamic5h.usage')" :utilization="status.usage_percent" color="emerald" label-width="auto" />
+            </div>
             <p class="mt-3 text-sm text-gray-600 dark:text-gray-300">{{ money(status.usage_usd) }} / {{ money(status.limit_usd) }} · {{ t('dynamic5h.weeklyAllowance', { value: money(status.seven_day_limit_usd) }) }}</p>
             <p class="mt-3 text-sm font-medium" :class="warningClass">{{ t(`dynamic5h.warning.${status.warning_level || 'normal'}`) }}</p>
             <div class="mt-8 grid gap-5 sm:grid-cols-2">
@@ -79,7 +81,9 @@
           <div><h2 class="font-semibold text-gray-900 dark:text-white">号池总览</h2><p class="mt-2 text-sm leading-6 text-gray-500">可用量按所有可用账号计算：用满等待重置、限流、过载或暂时不可用的账号仍计入（以实际用量计算）；仅排除已停用、未参与调度或授权到期的账号。7 天额度已用满的账号即使 5 小时窗口有余量也无法使用，5 小时按用满计算，并在 7 天重置时才恢复。</p></div>
           <div class="space-y-6">
             <div v-for="(window, windowIndex) in poolWindows" :key="window.label" :data-testid="windowIndex === 0 ? 'pool-window-5h' : 'pool-window-7d'" class="w-full rounded-lg bg-gray-50 p-6 dark:bg-dark-700/50">
-              <UsageWindowBar v-if="window.used !== undefined" large :label="`${window.label}平均用量`" :value="window.used" />
+              <div v-if="window.used !== undefined" role="progressbar" :aria-label="`${window.label}平均用量`" aria-valuemin="0" aria-valuemax="100" :aria-valuenow="Math.min(Math.max(window.used, 0), 100)" :aria-valuetext="`${window.used.toFixed(1)}%`">
+                <UsageProgressBar :label="`${window.label}平均用量`" :utilization="window.used" color="emerald" label-width="auto" />
+              </div>
               <p v-else class="text-lg text-gray-500">{{ window.label }}暂无窗口数据</p>
               <p class="mt-4 text-sm text-gray-500">
                 剩余可用 {{ formatPercent(window.available) }} · {{ window.samples }} 个账号计入<span v-if="window.missing > 0">（另有 {{ window.missing }} 个可用账号缺少窗口数据）</span>
@@ -124,8 +128,130 @@
         </section>
         <p v-else class="py-12 text-center text-sm text-gray-500">{{ loading ? '正在加载号池信息…' : '号池信息暂不可用，请刷新重试。' }}</p>
       </div>
-      <div v-show="tab === 'setup'" role="tabpanel"><ServiceSetupPanel /></div>
-      <div v-if="tab === 'ranking'" role="tabpanel"><ServiceUsageRanking /></div>
+      <div v-show="tab === 'setup'" role="tabpanel" data-panel-section="setup">
+    <div class="w-full space-y-8">
+      <header class="card p-6">
+        <p class="text-sm font-semibold text-primary-600 dark:text-primary-400">新用户引导</p>
+        <h2 class="mt-2 text-lg font-semibold text-gray-900 dark:text-white">接入并开始使用</h2>
+        <p class="mt-2 text-sm leading-6 text-gray-600 dark:text-gray-300">按顺序完成下面三步。你的邮箱和 OAuth 令牌不会显示给其他用户。</p>
+      </header>
+
+      <div v-if="setupLoading" class="card flex items-center justify-center gap-3 p-8 text-gray-500"><LoadingSpinner size="sm" />正在加载引导状态…</div>
+      <template v-else>
+        <section class="card p-6">
+          <div class="flex flex-wrap items-start justify-between gap-4">
+            <div>
+              <p class="text-xs font-semibold uppercase tracking-wider text-gray-400">第一步</p>
+              <h2 class="mt-1 text-lg font-semibold text-gray-900 dark:text-white">添加自己的 OpenAI OAuth 账号</h2>
+              <p class="mt-1 text-sm text-gray-500 dark:text-gray-400">只允许 Plus、Pro 或 Business 账号，账号接入后统一由号池调度。</p>
+            </div>
+            <StatusBadge :status="setupOverview?.account_units ? 'active' : 'inactive'" :label="setupOverview?.accounts.length ? `${setupOverview.account_units} 个 Plus 等值` : '未添加'" />
+          </div>
+          <div class="mt-4 flex flex-wrap gap-3">
+            <button class="btn btn-primary" :disabled="setupBusy || !setupOverview?.ready_for_account" @click="startOpenAI">打开 OpenAI 授权</button>
+            <span v-if="!setupOverview?.ready_for_account" class="self-center text-sm text-amber-600">{{ setupOverview?.account_setup_message || '账号接入暂未配置，请联系管理员。' }}</span>
+          </div>
+          <div v-if="oauthStart" class="mt-5 space-y-3 rounded-xl bg-gray-50 p-4 dark:bg-dark-700/50">
+            <p class="text-sm text-gray-700 dark:text-gray-200">授权完成后，把回调地址粘贴到下面，系统会自动提取 code 和 state。</p>
+            <a class="break-all text-sm text-primary-600 hover:underline" :href="oauthStart.auth_url" target="_blank" rel="noreferrer">重新打开授权页面</a>
+            <TextArea v-model="callbackURL" placeholder="粘贴 http://localhost:1455/auth/callback?code=...&state=..." />
+            <button class="btn btn-primary" :disabled="setupBusy || !callbackURL || !oauthSessionID" @click="completeOpenAI">提交回调并绑定账号</button>
+          </div>
+          <div class="mt-6">
+            <DataTable :columns="setupAccountColumns" :data="setupOverview?.accounts || []" row-key="id" :actions-count="4">
+              <template #cell-name="{ row }"><p class="font-medium">{{ row.name }}</p><p class="mt-1 text-xs text-gray-500">{{ row.email || '未提供邮箱' }}</p></template>
+              <template #cell-plan_type="{ value }">{{ serviceAccountPlanLabel(value) }}</template>
+              <template #cell-status="{ row }"><StatusBadge :status="row.paused ? 'inactive' : row.status" :label="row.paused ? '已暂停' : row.status === 'active' ? '正常' : row.status === 'error' ? '需要处理' : '已停用'" /></template>
+              <template #cell-actions="{ row }"><div class="flex flex-wrap gap-2"><button class="btn btn-secondary btn-sm" @click="setupDetail = row">详情</button><button class="btn btn-secondary btn-sm" :disabled="setupBusy" @click="openReauthorization(row)">重新授权</button><button class="btn btn-secondary btn-sm" :disabled="setupBusy || (!row.paused && row.status !== 'active')" @click="askAccountAction(row, row.paused ? 'resume' : 'pause')">{{ row.paused ? '恢复' : '暂停' }}</button><button class="btn btn-danger btn-sm" :disabled="setupBusy" @click="askAccountAction(row, 'delete')">删除</button></div></template>
+            </DataTable>
+            <p class="mt-4 text-sm leading-6 text-gray-500">账号接入后统一由号池调度。暂停或删除账号会重新计算自动订阅资格；恢复账号不会重置用量或延长原有效期。</p>
+          </div>
+          <div v-if="setupOverview?.subscriptions?.length" class="mt-6 space-y-3 border-t border-gray-100 pt-6 dark:border-dark-700">
+            <h3 class="font-medium">当前订阅</h3><div v-for="subscription in setupOverview.subscriptions" :key="subscription.group_name" class="flex flex-wrap items-center justify-between gap-3 text-sm"><span>{{ subscription.group_name }}</span><StatusBadge :status="subscription.status" :label="subscription.status === 'active' ? '有效' : subscription.status === 'suspended' ? '已暂停' : '已到期'" /><span class="text-gray-500">到期：{{ new Date(subscription.expires_at).toLocaleString() }}</span></div>
+          </div>
+        </section>
+
+        <section class="card p-6" aria-label="第二步：API Key">
+          <div class="flex flex-wrap items-start justify-between gap-4">
+            <div><p class="text-xs font-semibold uppercase tracking-wider text-gray-400">第二步</p><h2 class="mt-1 text-lg font-semibold text-gray-900 dark:text-white">API Key</h2><p class="mt-1 text-sm text-gray-500 dark:text-gray-400">已有可用 Key 时直接复用，下一步将使用你选择的 Key。</p></div>
+            <StatusBadge :status="selectedKey ? 'active' : 'inactive'" :label="selectedKey ? '已完成' : '未完成'" />
+          </div>
+          <div v-if="keyLoadError" class="mt-4 flex flex-wrap items-center gap-3 text-sm text-red-600" role="alert">{{ keyLoadError }}<button class="btn btn-secondary btn-sm" @click="loadSetup">重试</button></div>
+          <div v-else-if="existingKeys.length" class="mt-5 space-y-3">
+            <label class="input-label block">用于 CC Switch 的 API Key</label>
+            <Select v-model="selectedKeyID" :options="keyOptions" searchable aria-label="用于 CC Switch 的 API Key" />
+            <p v-if="selectedKey" class="text-sm text-gray-500">已选择“{{ selectedKey.name }}” · {{ keyGroupName(selectedKey) }}，无需重复创建。</p>
+            <p v-else class="text-sm text-amber-600">已有 Key 当前不可用于 OpenAI，请检查对应分组、有效期和额度，或创建新的 Key。</p>
+            <button class="btn btn-secondary btn-sm" @click="showKeyForm = !showKeyForm">{{ showKeyForm ? '收起创建表单' : '创建另一个 API Key' }}</button>
+          </div>
+          <div v-if="!keyLoadError && (!existingKeys.length || showKeyForm)" class="mt-5 space-y-4 rounded-lg bg-gray-50 p-4 dark:bg-dark-900">
+            <div class="grid gap-4 sm:grid-cols-2"><Input v-model="keyName" label="Key 名称" placeholder="例如：我的 Codex" id="service-key-name" /><div><label class="input-label mb-1.5 block">订阅分组</label><Select v-model="keyGroupID" :options="keyGroups.map(group => ({ value: group.id, label: group.name }))" aria-label="API Key 订阅分组" /></div></div>
+            <button class="btn btn-primary" :disabled="setupBusy || !setupOverview?.ready_for_key || !keyName.trim() || !keyGroupID" @click="createKey">创建 API Key</button>
+            <p v-if="!setupOverview?.ready_for_key" class="text-sm text-amber-600">请先完成 GPT 账号接入，并确认已有有效的 OpenAI 订阅。</p>
+          </div>
+          <p v-if="setupOverview?.ready_for_key && !keyGroups.length" class="mt-3 text-sm text-amber-600">暂无可用的 OpenAI 分组，请联系管理员配置订阅分配。</p>
+          <div v-if="createdKey" class="mt-4 rounded-xl border border-emerald-200 bg-emerald-50 p-4 dark:border-emerald-800 dark:bg-emerald-900/20">
+            <p class="text-sm font-semibold text-emerald-800 dark:text-emerald-200">请立即复制并保存：</p>
+            <code class="mt-2 block break-all text-sm text-emerald-900 dark:text-emerald-100">{{ createdKey }}</code>
+          </div>
+        </section>
+
+        <section class="card p-6" aria-label="第三步：CC Switch">
+          <p class="text-xs font-semibold uppercase tracking-wider text-gray-400">第三步</p>
+          <h2 class="mt-1 text-lg font-semibold text-gray-900 dark:text-white">下载并配置 CC Switch</h2>
+          <ol class="mt-4 list-decimal space-y-2 pl-5 text-sm leading-6 text-gray-600 dark:text-gray-300">
+            <li>下载并安装 CC Switch。</li>
+            <li>点击“导入至 CCS”，选择导入的来源并切换到它。</li>
+            <li>重启 Codex，使新的 API 来源生效。</li>
+          </ol>
+          <p v-if="selectedKey" class="mt-4 text-sm text-gray-600 dark:text-gray-300">本次导入：<strong>{{ selectedKey.name }}</strong> · {{ keyGroupName(selectedKey) }}</p>
+          <div class="mt-4 flex flex-wrap gap-3">
+            <a v-if="setupOverview?.config.ccswitch_download_url" class="btn btn-secondary" :href="setupOverview.config.ccswitch_download_url" target="_blank" rel="noreferrer">下载 CC Switch</a>
+            <a v-if="importURL" class="btn btn-primary" :href="importURL">导入至 CCS</a>
+          </div>
+          <p v-if="!selectedKey" class="mt-3 text-sm text-amber-600">请在第二步选择可用的 API Key，或创建一个新的 Key。</p>
+        </section>
+      </template>
+      <BaseDialog v-if="setupDetail" :show="true" :title="setupDetail.name || '账号详情'" width="normal" @close="setupDetail = null">
+        <div v-if="setupDetail" class="space-y-6">
+          <p class="break-all text-sm text-gray-500">{{ setupDetail.email || '未提供邮箱' }} · {{ serviceAccountPlanLabel(setupDetail.plan_type) }}</p>
+          <dl class="grid grid-cols-1 gap-x-6 gap-y-5 text-sm sm:grid-cols-2">
+            <div v-for="item in setupDetails" :key="item.label"><dt class="text-gray-500">{{ item.label }}</dt><dd class="mt-1 break-words font-medium">{{ item.value }}</dd></div>
+          </dl>
+          <div v-for="window in setupWindows" :key="window.label" class="space-y-2">
+            <UsageProgressBar :label="window.label" :utilization="window.value || 0" :utilization-unknown="window.value === undefined" color="emerald" label-width="auto" />
+            <p class="text-xs text-gray-500">{{ window.value === undefined ? '暂无上游用量数据' : `重置时间：${detailTime(window.reset)}` }}</p>
+          </div>
+        </div>
+      </BaseDialog>
+      <BaseDialog v-if="reauthAccount" :show="true" :title="`重新授权：${reauthAccount.name}`" :show-close-button="!setupBusy" :close-on-escape="!setupBusy" @close="closeReauthorization">
+        <div class="space-y-5">
+          <div class="rounded-lg bg-gray-50 p-4 dark:bg-dark-900"><p class="font-medium">{{ reauthAccount.name }}</p><p class="mt-1 text-sm text-gray-500">{{ reauthAccount.email || '未提供邮箱' }} · {{ serviceAccountPlanLabel(reauthAccount.plan_type) }}</p></div>
+          <p class="text-sm leading-6 text-gray-600 dark:text-gray-300">请使用上面同一个 GPT 账号及原工作区登录。原有调用设置、暂停状态和使用记录会保留，订阅用量与有效期不会重置。</p>
+          <div class="space-y-3"><p class="text-sm font-medium">1. 打开授权页面并完成登录</p><button class="btn btn-primary" :disabled="setupBusy" @click="startReauthorization">{{ reauthStart ? '重新开始授权' : '打开 OpenAI 授权' }}</button><a v-if="reauthStart" class="block text-sm text-primary-600 hover:underline" :href="reauthStart.auth_url" target="_blank" rel="noreferrer">重新打开授权页面</a></div>
+          <div v-if="reauthStart" class="space-y-3"><label for="service-account-reauth-callback" class="block text-sm font-medium">2. 粘贴完整回调地址</label><p class="text-sm leading-6 text-gray-500">跳转到 localhost 后，即使页面无法打开，也可以复制浏览器地址栏中的完整链接。</p><TextArea id="service-account-reauth-callback" v-model="reauthCallbackURL" :disabled="setupBusy" placeholder="粘贴 http://localhost:1455/auth/callback?code=...&state=..." /></div>
+          <p v-if="reauthError" role="alert" class="text-sm leading-6 text-red-600 dark:text-red-400">{{ reauthError }}</p>
+        </div>
+        <template #footer><button class="btn btn-secondary" :disabled="setupBusy" @click="closeReauthorization">取消</button><button class="btn btn-primary" :disabled="setupBusy || !reauthStart || !reauthCallbackURL.trim()" @click="completeReauthorization">{{ setupBusy ? '正在处理…' : '提交回调并重新授权' }}</button></template>
+      </BaseDialog>
+      <ConfirmDialog :show="!!setupConfirmation" :title="setupConfirmation?.title || ''" :message="setupConfirmation?.message || ''" :danger="setupConfirmation?.action === 'delete'" @cancel="setupConfirmation = null" @confirm="confirmAccountAction" />
+    </div>
+      </div>
+      <div v-if="tab === 'ranking'" role="tabpanel" class="card p-6">
+        <div class="flex flex-wrap items-start justify-between gap-4"><div><h2 class="font-semibold">近 7 天使用者使用額度排行</h2><p class="mt-2 text-sm text-gray-500">依瀏覽器時區統計今天及前 6 天的使用紀錄，依實際扣除金額（美元）排序。</p><p v-if="ranking" class="mt-2 text-xs text-gray-500">資料時間：{{ new Date(ranking.updated_at).toLocaleString('zh-TW', { hour12: false }) }}</p></div><button class="btn btn-secondary" :disabled="rankingLoading" @click="loadRanking(ranking?.page ?? 1)">重新整理</button></div>
+        <p v-if="rankingError" role="alert" class="mt-5 text-sm text-red-600">載入排行失敗，請重新整理。</p>
+        <div v-if="rankingLoading && !ranking" class="flex justify-center py-12"><LoadingSpinner /></div>
+        <DataTable v-else-if="ranking" :columns="rankingColumns" :data="ranking.items" row-key="rank">
+          <template #empty><p class="py-4 text-center text-sm text-gray-500">目前沒有使用紀錄。</p></template>
+          <template #cell-username="{ value }">{{ value || '匿名使用者' }}</template>
+          <template #cell-actual_cost="{ value }">${{ value.toFixed(4) }}</template>
+        </DataTable>
+        <div v-if="ranking && (ranking.page > 1 || ranking.has_more)" class="mt-6 flex items-center justify-end gap-3 text-sm">
+          <button class="btn btn-secondary" :disabled="rankingLoading || ranking.page <= 1" @click="loadRanking(ranking.page - 1)">上一頁</button>
+          <span class="text-gray-500">第 {{ ranking.page }} 頁</span>
+          <button class="btn btn-secondary" :disabled="rankingLoading || !ranking.has_more" @click="loadRanking(ranking.page + 1)">下一頁</button>
+        </div>
+      </div>
     </div>
   </AppLayout>
 </template>
@@ -135,14 +261,24 @@ import { computed, onBeforeUnmount, onMounted, ref } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { useRoute } from 'vue-router'
 import AppLayout from '@/components/layout/AppLayout.vue'
-import UsageWindowBar from '@/components/service/UsageWindowBar.vue'
+import UsageProgressBar from '@/components/account/UsageProgressBar.vue'
 import Icon from '@/components/icons/Icon.vue'
 import LoadingSpinner from '@/components/common/LoadingSpinner.vue'
-import ServiceSetupPanel from '@/components/service/ServiceSetupPanel.vue'
-import ServiceUsageRanking from '@/components/service/ServiceUsageRanking.vue'
-import { getDynamic5hPressure } from '@/api/serviceCenter'
+import DataTable from '@/components/common/DataTable.vue'
+import Select from '@/components/common/Select.vue'
+import Input from '@/components/common/Input.vue'
+import BaseDialog from '@/components/common/BaseDialog.vue'
+import TextArea from '@/components/common/TextArea.vue'
+import StatusBadge from '@/components/common/StatusBadge.vue'
+import ConfirmDialog from '@/components/common/ConfirmDialog.vue'
+import { completeOpenAIOnboarding, deleteServiceAccount, getServiceCenterOverview, setServiceAccountPaused, startOpenAIOnboarding, getDynamic5hPressure, getUserUsageRanking, startServiceAccountReauthorization, completeServiceAccountReauthorization, type OnboardingOAuthStart, type ServiceAccountSummary, type ServiceCenterOverview, type UserUsageRanking } from '@/api/serviceCenter'
 import { useAppStore } from '@/stores/app'
-import type { Dynamic5hRecoveryStep, Dynamic5hUserStatus } from '@/types'
+import type { ApiKey, Group, Dynamic5hRecoveryStep, Dynamic5hUserStatus } from '@/types'
+import { buildGatewayUrl } from '@/api/client'
+import { keysAPI } from '@/api/keys'
+import { userGroupsAPI } from '@/api/groups'
+import { serviceAccountPlanLabel, serviceKeyUnavailableReason } from '@/utils/serviceCenter'
+import { buildCcSwitchImportDeeplink, CC_SWITCH_USAGE_SCRIPT } from '@/utils/ccswitchImport'
 
 const { t } = useI18n()
 const app = useAppStore()
@@ -150,6 +286,205 @@ const route = useRoute()
 const tab = ref<'setup' | 'usage' | 'pool' | 'ranking'>(route.query.code || route.query.tab === 'setup' ? 'setup' : route.query.tab === 'pool' ? 'pool' : route.query.tab === 'ranking' ? 'ranking' : 'usage')
 const money = (value = 0) => `$${value.toFixed(2)}`
 const status = ref<Dynamic5hUserStatus | null>(null)
+const setupOverview = ref<ServiceCenterOverview | null>(null)
+const setupLoading = ref(true)
+const setupBusy = ref(false)
+const oauthStart = ref<OnboardingOAuthStart | null>(null)
+const oauthSessionID = ref('')
+const callbackURL = ref('')
+const keyName = ref('我的 Codex')
+const keyGroups = ref<Group[]>([])
+const keyGroupID = ref<number>()
+const createdKey = ref('')
+const existingKeys = ref<ApiKey[]>([])
+const selectedKeyID = ref<number>()
+const showKeyForm = ref(false)
+const keyLoadError = ref('')
+const selectedKey = computed(() => existingKeys.value.find(key => key.id === selectedKeyID.value && !serviceKeyUnavailableReason(key, keyGroups.value)))
+const keyGroupName = (key: ApiKey) => keyGroups.value.find(group => group.id === key.group_id)?.name || key.group?.name || '分组不可用'
+const keyOptions = computed(() => existingKeys.value.map(key => {
+  const reason = serviceKeyUnavailableReason(key, keyGroups.value)
+  return { value: key.id, label: `${key.name} · ${keyGroupName(key)}${reason ? ` · ${reason}` : ''}`, disabled: !!reason }
+}))
+const setupDetail = ref<ServiceAccountSummary | null>(null)
+const reauthAccount = ref<ServiceAccountSummary | null>(null)
+const reauthStart = ref<OnboardingOAuthStart | null>(null)
+const reauthCallbackURL = ref('')
+const reauthError = ref('')
+const setupAccountColumns = [{ key: 'name', label: 'GPT 账号' }, { key: 'plan_type', label: '套餐' }, { key: 'status', label: '状态' }, { key: 'actions', label: '操作' }]
+const setupConfirmation = ref<{ account: ServiceAccountSummary; action: 'pause' | 'resume' | 'delete'; title: string; message: string } | null>(null)
+const reportError = (error: unknown) => app.showError((error as { response?: { data?: { message?: string } } })?.response?.data?.message || (error instanceof TypeError ? '回调链接格式无效，请粘贴完整的回调地址' : '操作失败，请稍后重试'))
+function openReauthorization(account: ServiceAccountSummary) {
+  if (setupBusy.value) return
+  reauthStart.value = null
+  reauthCallbackURL.value = ''
+  reauthError.value = ''
+  reauthAccount.value = account
+}
+function closeReauthorization() {
+  if (!setupBusy.value) reauthAccount.value = null
+}
+async function startReauthorization() {
+  if (setupBusy.value || !reauthAccount.value) return
+  setupBusy.value = true
+  reauthError.value = ''
+  reauthStart.value = null
+  reauthCallbackURL.value = ''
+  const popup = window.open('about:blank', '_blank')
+  try {
+    reauthStart.value = await startServiceAccountReauthorization(reauthAccount.value.id)
+    if (popup) { popup.opener = null; popup.location.href = reauthStart.value.auth_url }
+  } catch (error) {
+    popup?.close()
+    reauthError.value = (error as { response?: { data?: { message?: string } } })?.response?.data?.message || '无法打开授权，请稍后重试'
+  } finally { setupBusy.value = false }
+}
+async function completeReauthorization() {
+  const account = reauthAccount.value
+  const session = reauthStart.value
+  if (setupBusy.value || !account || !session) return
+  setupBusy.value = true
+  reauthError.value = ''
+  try {
+    const parsed = new URL(reauthCallbackURL.value.trim())
+    const code = parsed.searchParams.get('code')
+    const state = parsed.searchParams.get('state')
+    if (!code || !state) throw new TypeError('invalid callback')
+    await completeServiceAccountReauthorization(account.id, { session_id: session.session_id, code, state, onboarding_state: session.onboarding_state })
+    reauthAccount.value = null
+    app.showSuccess(`“${account.name}”${account.email ? `（${account.email}）` : ''}重新授权成功`)
+    await loadSetup()
+  } catch (error) {
+    reauthError.value = (error as { response?: { data?: { message?: string } } })?.response?.data?.message || (error instanceof TypeError ? '回调链接格式无效，请粘贴包含 code 和 state 的完整链接' : '重新授权失败，请重新开始授权')
+  } finally { setupBusy.value = false }
+}
+function askAccountAction(account: ServiceAccountSummary, action: 'pause' | 'resume' | 'delete') {
+  const label = { pause: '暂停', resume: '恢复', delete: '删除' }[action]
+  setupConfirmation.value = { account, action, title: `确认${label}账号`, message: `确定${label}“${account.name}”（${account.email || serviceAccountPlanLabel(account.plan_type)}）？自动订阅资格会同步更新。${action === 'delete' ? '删除后需要重新授权才能添加。' : '订阅用量和原有效期保持不变。'}` }
+}
+async function confirmAccountAction() {
+  const pending = setupConfirmation.value
+  if (!pending || setupBusy.value) return
+  setupConfirmation.value = null
+  setupBusy.value = true
+  try {
+    if (pending.action === 'delete') await deleteServiceAccount(pending.account.id)
+    else await setServiceAccountPaused(pending.account.id, pending.action === 'pause')
+    await loadSetup()
+    app.showSuccess('账号及订阅已更新')
+  } catch (error) { reportError(error) } finally { setupBusy.value = false }
+}
+
+const redirectURI = computed(() => `${window.location.origin}/onboarding`)
+const importURL = computed(() => {
+  if (!selectedKey.value) return ''
+  return buildCcSwitchImportDeeplink({
+    baseUrl: buildGatewayUrl(''),
+    clientType: 'gemini',
+    providerName: 'Sub2API Codex',
+    apiKey: selectedKey.value.key,
+    usageScript: CC_SWITCH_USAGE_SCRIPT,
+    platform: 'openai',
+  })
+})
+
+async function loadSetup() {
+  setupLoading.value = true
+  try {
+    setupOverview.value = await getServiceCenterOverview()
+    keyGroups.value = (await userGroupsAPI.getAvailable()).filter(group => group.platform === 'openai' && group.status === 'active')
+    if (!keyGroups.value.some(group => group.id === keyGroupID.value)) {
+      keyGroupID.value = (keyGroups.value.find(group => group.subscription_type === 'subscription') || keyGroups.value[0])?.id
+    }
+    keyLoadError.value = ''
+    try {
+      const keys: ApiKey[] = []
+      for (let page = 1; ; page++) {
+        const batch = await keysAPI.list(page, 100)
+        keys.push(...batch.items)
+        if (!batch.items.length || keys.length >= batch.total) break
+      }
+      existingKeys.value = keys.filter(key => key.group?.platform === 'openai' || keyGroups.value.some(group => group.id === key.group_id))
+      if (!selectedKey.value) selectedKeyID.value = existingKeys.value.find(key => !serviceKeyUnavailableReason(key, keyGroups.value))?.id
+    } catch {
+      existingKeys.value = []
+      keyLoadError.value = '加载已有 API Key 失败，请重试后继续。'
+    }
+  } catch (error) { reportError(error) } finally {
+    setupLoading.value = false
+  }
+}
+
+async function startOpenAI() {
+  setupBusy.value = true
+  const popup = window.open('about:blank', '_blank')
+  try {
+    oauthStart.value = await startOpenAIOnboarding(redirectURI.value)
+    oauthSessionID.value = oauthStart.value.session_id
+    if (popup) { popup.opener = null; popup.location.href = oauthStart.value.auth_url }
+  } catch (error) { popup?.close(); reportError(error) } finally {
+    setupBusy.value = false
+  }
+}
+
+async function completeOpenAI() {
+  setupBusy.value = true
+  try {
+    const parsed = new URL(callbackURL.value.trim())
+    if (!parsed.searchParams.get('code') || !parsed.searchParams.get('state')) throw new TypeError('invalid callback')
+    await completeOpenAIOnboarding({
+      session_id: oauthSessionID.value,
+      code: parsed.searchParams.get('code') || '',
+      state: parsed.searchParams.get('state') || '',
+      onboarding_state: oauthStart.value?.onboarding_state || '',
+      redirect_uri: oauthStart.value?.redirect_uri || redirectURI.value,
+    })
+    oauthStart.value = null
+    callbackURL.value = ''
+    await loadSetup()
+  } catch (error) { reportError(error) } finally {
+    setupBusy.value = false
+  }
+}
+
+async function createKey() {
+  if (!keyGroupID.value || !setupOverview.value?.ready_for_key || setupBusy.value) return
+  setupBusy.value = true
+  try {
+    const key = await keysAPI.create(keyName.value.trim(), keyGroupID.value)
+    createdKey.value = key.key
+    selectedKeyID.value = key.id
+    await loadSetup()
+    showKeyForm.value = false
+  } catch (error) { reportError(error) } finally {
+    setupBusy.value = false
+  }
+}
+
+const detailTime = (value?: string) => value ? new Date(value).toLocaleString() : '暂无'
+const setupDetails = computed(() => setupDetail.value ? [
+  { label: '运行状态', value: setupDetail.value.paused ? '已暂停' : setupDetail.value.status },
+  { label: '调度状态', value: setupDetail.value.schedulable ? '允许调度' : '已由管理员停用' },
+  { label: '并发数', value: setupDetail.value.concurrency },
+  { label: '订阅分组', value: setupDetail.value.groups.join('、') || '暂未分配' },
+  { label: '添加时间', value: detailTime(setupDetail.value.created_at) },
+  { label: '更新时间', value: detailTime(setupDetail.value.updated_at) },
+  { label: '最近使用', value: detailTime(setupDetail.value.last_used_at) },
+  { label: '账号有效期', value: detailTime(setupDetail.value.expires_at) },
+  { label: 'OAuth 令牌到期', value: detailTime(setupDetail.value.auth_expires_at) },
+  { label: '上游限流恢复', value: detailTime(setupDetail.value.rate_limit_reset_at) },
+  { label: '临时暂停截止', value: detailTime(setupDetail.value.blocked_until) },
+] : [])
+const setupWindows = computed(() => [
+  { label: '上游五小时窗口', value: setupDetail.value?.usage.five_hour_used_percent, reset: setupDetail.value?.usage.five_hour_reset_at },
+  { label: '上游七天窗口', value: setupDetail.value?.usage.seven_day_used_percent, reset: setupDetail.value?.usage.seven_day_reset_at },
+])
+const ranking = ref<UserUsageRanking | null>(null)
+const rankingLoading = ref(false)
+const rankingError = ref(false)
+const rankingColumns = [{ key: 'rank', label: '排名' }, { key: 'username', label: '使用者名稱' }, { key: 'actual_cost', label: '使用額度（美元）' }]
+const loadRanking = async (page: number) => { if (rankingLoading.value) return; rankingLoading.value = true; rankingError.value = false; try { ranking.value = await getUserUsageRanking(page) } catch { rankingError.value = true } finally { rankingLoading.value = false } }
+function openRanking() { if (tab.value !== 'ranking') { tab.value = 'ranking'; void loadRanking(1) } }
 const loading = ref(false)
 const formatPercent = (value?: number) => value === undefined ? '-' : `${value.toFixed(1)}%`
 const poolWindows = computed(() => {
@@ -210,6 +545,6 @@ const warningClass = computed(() => ({ limited: 'text-red-600', borrowed: 'text-
 const formatTime = (value?: string) => value ? new Date(value).toLocaleString('zh-CN', { hour12: false }) : t('dynamic5h.now')
 const load = async () => { if (loading.value) return; loading.value = true; try { status.value = await getDynamic5hPressure() } catch { app.showError('加载服务状态失败') } finally { loading.value = false } }
 
-onMounted(() => { void load(); timer = setInterval(() => void load(), 30_000) })
+onMounted(() => { void load(); void loadSetup(); if (tab.value === 'ranking') void loadRanking(1); timer = setInterval(() => void load(), 30_000) })
 onBeforeUnmount(() => { if (timer) clearInterval(timer) })
 </script>

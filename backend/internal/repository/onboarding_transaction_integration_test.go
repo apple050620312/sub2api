@@ -70,9 +70,11 @@ func TestOnboardingCountTierLifecycle(t *testing.T) {
 	client := testEntClient(t)
 	accountRepo := NewAccountRepository(client, integrationDB, nil)
 	subRepo := NewUserSubscriptionRepository(client)
-	subService := service.NewSubscriptionService(NewGroupRepository(client, integrationDB), subRepo, nil, client, nil)
+	groupRepo := NewGroupRepository(client, integrationDB)
+	subService := service.NewSubscriptionService(groupRepo, subRepo, nil, client, nil)
 	t.Cleanup(subService.Stop)
-	svc := service.NewServiceCenterService(client, &onboardingTierTestAdmin{accounts: accountRepo}, nil, subService, nil, nil, nil)
+	switcher := service.NewSubscriptionSwitchService(subService, groupRepo, subRepo, NewAPIKeyRepository(client, integrationDB), nil)
+	svc := service.NewServiceCenterService(client, &onboardingTierTestAdmin{accounts: accountRepo}, nil, subService, nil, nil, nil).WithSubscriptionSwitch(switcher)
 	user := mustCreateUser(t, client, &service.User{Email: uuid.NewString() + "@example.com"})
 	var originalConfig []byte
 	require.NoError(t, integrationDB.QueryRowContext(ctx, `SELECT config FROM onboarding_config WHERE id=1`).Scan(&originalConfig))
@@ -80,6 +82,7 @@ func TestOnboardingCountTierLifecycle(t *testing.T) {
 	accountIDs := make([]int64, 0, 5)
 	t.Cleanup(func() {
 		_, _ = integrationDB.ExecContext(ctx, `UPDATE onboarding_config SET config=$1::jsonb WHERE id=1`, originalConfig)
+		_, _ = integrationDB.ExecContext(ctx, `DELETE FROM audit_logs WHERE action='subscription.switch_group' AND extra->>'user_id'=$1`, strconv.FormatInt(user.ID, 10))
 		_, _ = integrationDB.ExecContext(ctx, `DELETE FROM user_subscriptions WHERE user_id=$1`, user.ID)
 		for _, accountID := range accountIDs {
 			_, _ = integrationDB.ExecContext(ctx, `DELETE FROM account_groups WHERE account_id=$1`, accountID)
@@ -138,6 +141,15 @@ func TestOnboardingCountTierLifecycle(t *testing.T) {
 	require.NoError(t, svc.SetOwnedAccountPaused(ctx, user.ID, accountIDs[4], true))
 	assertTier(4)
 	require.NoError(t, svc.SetOwnedAccountPaused(ctx, user.ID, accountIDs[4], false))
+	for _, sub := range assertTier(5) {
+		if sub.GroupID == groups[5] {
+			require.Equal(t, 7.0, sub.WeeklyUsageUSD)
+			require.True(t, expiresAt.Equal(sub.ExpiresAt))
+		}
+	}
+	require.NoError(t, svc.UnbindAccount(ctx, accountIDs[4]))
+	assertTier(4)
+	require.NoError(t, svc.BindExistingAccount(ctx, user.ID, accountIDs[4]))
 	for _, sub := range assertTier(5) {
 		if sub.GroupID == groups[5] {
 			require.Equal(t, 7.0, sub.WeeklyUsageUSD)

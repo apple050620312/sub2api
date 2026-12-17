@@ -9,24 +9,27 @@ vi.mock('vue-i18n', async () => {
 })
 
 const api = vi.hoisted(() => ({ userOverview: vi.fn(), adminOverview: vi.fn(), pause: vi.fn(), remove: vi.fn(), bindAccount: vi.fn(), bindDiscord: vi.fn(), members: vi.fn(), channels: vi.fn(), showError: vi.fn(), listKeys: vi.fn(), createKey: vi.fn(), updateConfig: vi.fn(), startReauth: vi.fn(), completeReauth: vi.fn() }))
-vi.mock('vue-router', () => ({ useRoute: () => ({ query: {} }), useRouter: () => ({ replace: vi.fn() }) }))
+const routeQuery = vi.hoisted(() => ({ tab: 'setup' }))
+vi.mock('vue-router', () => ({ useRoute: () => ({ query: routeQuery }), useRouter: () => ({ replace: vi.fn() }) }))
 vi.mock('@/stores/app', () => ({ useAppStore: () => ({ showError: api.showError, showSuccess: vi.fn() }) }))
-vi.mock('@/api/serviceCenter', () => ({ getServiceCenterOverview: api.userOverview, setServiceAccountPaused: api.pause, deleteServiceAccount: api.remove, startServiceAccountReauthorization: api.startReauth, completeServiceAccountReauthorization: api.completeReauth }))
-vi.mock('@/api/admin/serviceCenter', () => ({ serviceCenterAPI: { getOverview: api.adminOverview, bindAccount: api.bindAccount, bindDiscordMember: api.bindDiscord, getDiscordMembers: api.members, getDiscordChannels: api.channels, updateConfig: api.updateConfig } }))
-vi.mock('@/api/admin/groups', () => ({ getAll: vi.fn().mockResolvedValue([{ id: 9, name: 'Plus 周额度', platform: 'openai', status: 'active', subscription_type: 'subscription' }]) }))
+vi.mock('@/api/serviceCenter', () => ({ getServiceCenterOverview: api.userOverview, getDynamic5hPressure: vi.fn().mockResolvedValue({ enabled: false }), startOpenAIOnboarding: vi.fn(), completeOpenAIOnboarding: vi.fn(), getUserUsageRanking: vi.fn(), setServiceAccountPaused: api.pause, deleteServiceAccount: api.remove, startServiceAccountReauthorization: api.startReauth, completeServiceAccountReauthorization: api.completeReauth }))
+vi.mock('@/api/admin/serviceCenter', () => ({ default: {}, getPanelCustomCSS: vi.fn(), updatePanelCustomCSS: vi.fn(), serviceCenterAPI: { getOverview: api.adminOverview, bindAccount: api.bindAccount, bindDiscordMember: api.bindDiscord, getDiscordMembers: api.members, getDiscordChannels: api.channels, updateConfig: api.updateConfig } }))
+vi.mock('@/api/admin/groups', () => ({ default: {}, getAll: vi.fn().mockResolvedValue([{ id: 9, name: 'Plus 周额度', platform: 'openai', status: 'active', subscription_type: 'subscription' }]) }))
 vi.mock('@/api/groups', () => ({ userGroupsAPI: { getAvailable: vi.fn().mockResolvedValue([{ id: 9, name: 'Plus 周额度', platform: 'openai', status: 'active', subscription_type: 'subscription' }]) } }))
-vi.mock('@/api/keys', () => ({ keysAPI: { create: api.createKey, list: api.listKeys } }))
+vi.mock('@/api/keys', () => ({ default: {}, keysAPI: { create: api.createKey, list: api.listKeys } }))
 
-import ServiceSetupPanel from '@/components/service/ServiceSetupPanel.vue'
-import ServiceManagementPanel from '@/components/service/ServiceManagementPanel.vue'
+import ServiceSetupPanel from '@/views/user/ServiceCenterView.vue'
+import ServiceManagementPanel from '@/views/admin/ServiceManagementView.vue'
+vi.mock('@/api/admin/dashboard', () => ({ default: {}, getDynamic5hPressureOverview: vi.fn().mockResolvedValue({ pool: { enabled: false }, users: [], accounts: [], audit_logs: [] }), getDynamic5hPressureConfig: vi.fn().mockResolvedValue({ peak_threshold: 1, normal_threshold: 0.9 }), resetDynamic5hUser: vi.fn(), setDynamic5hPressureConfig: vi.fn(), setDynamic5hUserPolicy: vi.fn() }))
 
 const account = { id: 42, name: '共享 GPT Plus', email: 'gpt@example.com', plan_type: 'plus', status: 'active', paused: false, schedulable: true, concurrency: 3, groups: ['Plus 周额度'], usage: { five_hour_used_percent: 25 }, created_at: '2026-10-18T00:00:00Z', updated_at: '2026-10-18T00:00:00Z' }
 const config = { enabled: true, discord: { client_id: '', client_secret_configured: true, bot_token_configured: true, guild_id: 'guild', role_id: 'role', redirect_uri: '' }, subscription_rules: {}, openai_redirect_uri: '', ccswitch_download_url: '' }
 const existingKey = { id: 88, name: '我的现有 Codex', key: 'sk-existing-private', group_id: 9, group: { id: 9, name: 'Plus 周额度', platform: 'openai' }, status: 'active', expires_at: null, quota: 0, quota_used: 0 }
-const global = { stubs: { ServiceAccountDetails: true, BaseDialog: { props: ['show', 'title'], template: '<div><slot /><slot name="footer" /></div>' }, ConfirmDialog: { props: ['show', 'title', 'message'], template: '<div v-if="show">{{ title }} {{ message }}</div>' } } }
+const global = { stubs: { AppLayout: { template: '<div><slot /></div>' }, Icon: true, LoadingSpinner: true, BaseDialog: { props: ['show', 'title'], template: '<div><slot /><slot name="footer" /></div>' }, ConfirmDialog: { props: ['show', 'title', 'message'], template: '<div v-if="show">{{ title }} {{ message }}</div>' } } }
 
 beforeEach(() => {
   vi.clearAllMocks()
+  routeQuery.tab = 'setup'
   api.userOverview.mockResolvedValue({ accounts: [account], account_units: 1, subscriptions: [], ready_for_key: true, ready_for_account: true, config })
   api.adminOverview.mockResolvedValue({ config, users: [{ user_id: 7, email: 'owner@example.com', username: 'Owner', accounts: [], account_units: 0 }], unassigned_accounts: [account] })
   api.members.mockResolvedValue([{ id: '12345', username: 'discord-user', display_name: 'Discord 昵称' }])
@@ -36,6 +39,11 @@ beforeEach(() => {
   api.startReauth.mockResolvedValue({ auth_url: 'https://auth.openai.com/authorize', session_id: 'reauth-session', onboarding_state: 'signed-target-state', redirect_uri: 'http://localhost:1455/auth/callback' })
   api.completeReauth.mockResolvedValue({ account_id: 42, name: account.name, plan_type: 'plus' })
 })
+
+function mountAdmin(options: Parameters<typeof mount>[1], tab = 'accounts') {
+  routeQuery.tab = tab
+  return mount(ServiceManagementPanel, options)
+}
 
 describe('service center account management', () => {
   it('reauthorizes an existing failed account through its named dialog', async () => {
@@ -91,23 +99,6 @@ describe('service center account management', () => {
     await flushPromises()
     expect(api.completeReauth).not.toHaveBeenCalled()
     expect(dialog.find('[role="alert"]').text()).toContain('包含 code 和 state 的完整链接')
-    wrapper.unmount()
-  })
-
-  it('confirms a named template and named notification channel before saving', async () => {
-    api.adminOverview.mockResolvedValueOnce({ config: { ...config, account_template_id: 42, pool_reset: { enabled: true, channel_id: '987654', message: '全员配额已恢复' } }, users: [], unassigned_accounts: [], template_accounts: [account] })
-    const wrapper = mount(ServiceManagementPanel, { global })
-    await flushPromises()
-    const selector = wrapper.findAllComponents(Select).find(select => select.props('ariaLabel') === '指定模板账号')!
-    expect(selector.props('options')).toContainEqual({ value: 42, label: '共享 GPT Plus · gpt@example.com' })
-    await wrapper.findAll('button').find(button => button.text() === '保存配置')!.trigger('click')
-    expect(api.updateConfig).not.toHaveBeenCalled()
-    expect(wrapper.findComponent(ConfirmDialog).props('message')).toContain('共享 GPT Plus · gpt@example.com')
-    expect(wrapper.findComponent(ConfirmDialog).props('message')).toContain('#额度通知')
-    expect(wrapper.findComponent(ConfirmDialog).props('message')).not.toContain('987654')
-    wrapper.findComponent(ConfirmDialog).vm.$emit('confirm')
-    await flushPromises()
-    expect(api.updateConfig).toHaveBeenCalledWith(expect.objectContaining({ account_template_id: 42, pool_reset: { enabled: true, channel_id: '987654', message: '全员配额已恢复' } }))
     wrapper.unmount()
   })
 
@@ -191,7 +182,7 @@ describe('service center account management', () => {
   })
 
   it('configures five account-count tiers and confirms subscription names', async () => {
-    const wrapper = mount(ServiceManagementPanel, { global })
+    const wrapper = mountAdmin({ global }, 'onboarding')
     await flushPromises()
     const tierSelectors = wrapper.findAllComponents(Select).filter(select => select.props('ariaLabel')?.endsWith('对应订阅'))
     expect(tierSelectors).toHaveLength(5)
@@ -241,7 +232,7 @@ describe('service center account management', () => {
   })
 
   it('identifies both the user and GPT account when assigning', async () => {
-    const wrapper = mount(ServiceManagementPanel, { global, attachTo: document.body })
+    const wrapper = mountAdmin({ global, attachTo: document.body })
     await flushPromises()
     expect(wrapper.text()).toContain('owner@example.com')
     await wrapper.findAll('button').find(button => button.text() === '分配账号')!.trigger('click')
@@ -262,7 +253,7 @@ describe('service center account management', () => {
   })
 
   it('binds a selected existing Discord member after showing both identities', async () => {
-    const wrapper = mount(ServiceManagementPanel, { global, attachTo: document.body })
+    const wrapper = mountAdmin({ global, attachTo: document.body })
     await flushPromises()
     await wrapper.findAll('button').find(button => button.text() === '绑定 Discord')!.trigger('click')
     await flushPromises()

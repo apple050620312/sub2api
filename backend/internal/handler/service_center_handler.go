@@ -169,7 +169,6 @@ func (h *ServiceCenterHandler) CompleteOwnedAccountReauthorization(c *gin.Contex
 
 type onboardingConfigRequest struct {
 	AccountTemplateID   int64                                         `json:"account_template_id"`
-	PoolReset           service.ServicePoolResetConfig                `json:"pool_reset"`
 	Enabled             *bool                                         `json:"enabled"`
 	Discord             onboardingDiscordConfigRequest                `json:"discord"`
 	SubscriptionRules   map[string]service.OnboardingSubscriptionRule `json:"subscription_rules"`
@@ -221,7 +220,6 @@ func (h *ServiceCenterHandler) UpdateAdminConfig(c *gin.Context) {
 	}
 	next := service.ServiceCenterConfig{Enabled: true, SubscriptionRules: req.SubscriptionRules, OpenAIRedirectURI: req.OpenAIRedirectURI, CCSwitchDownloadURL: req.CCSwitchDownloadURL, Discord: service.OnboardingDiscordConfig{ClientID: req.Discord.ClientID, ClientSecret: req.Discord.ClientSecret, BotToken: req.Discord.BotToken, GuildID: req.Discord.GuildID, RoleID: req.Discord.RoleID, RedirectURI: req.Discord.RedirectURI}}
 	next.AccountTemplateID = req.AccountTemplateID
-	next.PoolReset = req.PoolReset
 	if req.Enabled != nil {
 		next.Enabled = *req.Enabled
 	}

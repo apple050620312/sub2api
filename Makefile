@@ -3,9 +3,9 @@
 FRONTEND_CRITICAL_VITEST := \
 	src/views/__tests__/serviceCenterPages.spec.ts \
 	src/views/__tests__/serviceCenterAccounts.spec.ts \
-	src/components/service/__tests__/ResetMonitorSettings.spec.ts \
-	src/components/service/__tests__/UsageWindowBar.spec.ts \
+	src/views/__tests__/serviceManagementSubscriptions.spec.ts \
 	src/utils/__tests__/serviceCenter.spec.ts \
+	src/utils/__tests__/panelCustomCss.spec.ts \
 	src/i18n/__tests__/localeKeyCompleteness.spec.ts \
 	src/api/__tests__/client.spec.ts \
 	src/api/__tests__/tokenRefresh.spec.ts \

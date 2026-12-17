@@ -1,0 +1,42 @@
+# 這裡紀錄簡要開發歷程、須注意事項、交接事項、項目規範
+
+## 開發歷程
+
+- `main` 已同步原上游 `Wei-Shaw/sub2api` 的 `v0.2.30`，同步提交為 `439398e`。
+- 同步前的版本保存在 `backup-pre-v0.2.30-20261218`，並已推送到 fork。
+- fork 的服務中心功能集中在 `/service-center` 與 `/admin/service-center`；管理員服務管理頁包含 5 小時用量、帳號／Discord／引導配置、訂閱管理與外觀設定。
+- 重置監測功能已從產品介面與啟動流程移除。歷史資料表與舊服務檔案仍保留作為資料相容紀錄，禁止重新接回產品路由或自動啟動。
+- 管理員自訂 CSS 使用設定鍵 `panel_custom_css`，由 `/api/v1/settings/custom.css` 提供給所有面板訪客；編輯器位於服務管理的「外觀」頁。
+- 服務中心重構必須保留原有引導、帳號重新授權與詳情、API Key 選擇／建立、CC Switch 匯入、用量排行及分頁；服務管理必須保留 Discord 綁定、帳號分配、訂閱檔位與同平台分組切換。重置監測是使用者明確要求移除的例外。
+
+## 須注意事項
+
+- 服務中心的自動訂閱只管理 `notes` 以 `onboarding-managed:` 開頭的訂閱；手動購買的訂閱必須保留。
+- 綁定、解除綁定、暫停、恢復與刪除帳號都必須經過 `ServiceCenterService.mutateUser`，在同一交易內重新計算帳號等值與訂閱狀態。
+- 修改自動訂閱對帳時，必須維持平台鎖、使用者列鎖、帳號列鎖的順序，避免與訂閱指派流程死鎖。
+- 同平台若已有其他手動訂閱，不得覆蓋該訂閱；自動訂閱變更檔位時須保留原有用量和到期時間，並同步處理 API Key 所屬分組。
+- 自訂 CSS 上限為 256 KiB，只能作為 CSS 回應傳送；不可加入 HTML、JavaScript 或 `<script>`。所有 CSS 都會套用到整個面板。
+- CSS 編輯器必須保留預覽、匯出、還原連結與 `disable_custom_css=1` 救援流程。
+- 優先使用既有元件與共用 class，例如 `DataTable`、`Select`、`Input`、`TextArea`、`Toggle`、`BaseDialog`、`Pagination`、`StatusBadge`；不要為相同用途新增元件。
+- 修改 Vue 元件時要同時檢查中英文 locale、行動版 DataTable 呈現與既有測試 stub。
+
+## 交接事項
+
+- 目前工作分支是 `main`。未合併的 `integrate-klno` 與 `feat/codex-executor-cliproxyapi` 仍保留，除非確認內容不再需要，否則不要刪除。
+- `upstream` 指向 `https://github.com/Wei-Shaw/sub2api.git`；`klno-upstream` 指向 KlN-4096 fork。
+- 服務管理頁的訂閱管理使用既有 `/admin/subscriptions` API，群組切換使用 `/admin/subscriptions/:id/switch-group`。
+- 使用者不希望操作原本的部署主機；除非使用者之後重新明確要求，不要登入、修改或部署至該主機。映像由既有 GitHub Actions 流程產生，不需額外手動處理。
+- 推送前需確認 `git status` 乾淨、`main` 沒有意外重置，並執行前端 typecheck／相關 Vitest 與後端受影響套件測試。
+- 測試可先執行受影響套件與關鍵 Vitest，不必每次都跑完整測試；若推送後 GitHub Actions 的 CI 失敗，再依失敗工作補跑與修正。
+- 推送 `main` 後要監看 `Feature Image` workflow 與一般 CI；Feature Image 成功後回報，CI 失敗則先處理失敗原因再回報。
+
+## 項目規範
+
+- 所有產品變更先在 `main` 完成，commit 訊息使用清楚的 Conventional Commit 風格。
+- 每次更改結束前必須 commit 並 push；這是專案使用者明確授權的流程。
+- 不要把密碼、token、OAuth secret 或部署主機憑證寫入 repository、測試輸出或文件。
+- 專案文件使用中文；`docs/custom-css.md` 是管理員及主題作者的自訂 CSS 操作說明。
+- 任何會改變公開 API、資料表或設定鍵的變更，都要同步更新型別、文件、測試與部署說明。
+- 破壞性資料庫操作必須提供遷移與回復策略；不要直接刪除生產資料。
+- 服務頁只使用既有 Sub2API 元件；不要新增 `components/service` 專用元件。頁面需要的組合直接使用既有 `DataTable`、`Select`、`Input`、`TextArea`、`Toggle`、`BaseDialog`、`ConfirmDialog`、`Pagination`、`StatusBadge`、`UsageProgressBar` 等元件。
+- 重構時先比對既有功能與測試，將仍需要的行為及測試遷移到新頁面；不得因更換元件而直接刪除仍有效的功能或測試。
