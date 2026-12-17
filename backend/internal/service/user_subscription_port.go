@@ -7,6 +7,10 @@ import (
 	"github.com/Wei-Shaw/sub2api/internal/pkg/pagination"
 )
 
+// UserSubscriptionPlatformLockSQL serializes subscription changes for one user
+// on one platform ($1 user id, $2 platform) until the transaction ends.
+const UserSubscriptionPlatformLockSQL = `SELECT pg_advisory_xact_lock(hashtextextended('user_subscription_platform:' || $1::text || ':' || $2::text, 0))`
+
 type UserSubscriptionRepository interface {
 	Create(ctx context.Context, sub *UserSubscription) error
 	GetByID(ctx context.Context, id int64) (*UserSubscription, error)

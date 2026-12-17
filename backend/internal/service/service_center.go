@@ -361,6 +361,9 @@ func (s *ServiceCenterService) UpdateConfig(ctx context.Context, next ServiceCen
 	}
 	sort.Slice(ownerIDs, func(first, second int) bool { return ownerIDs[first] < ownerIDs[second] })
 	for _, owner := range ownerIDs {
+		if err := lockUserSubscriptionPlatforms(ctx, tx.Client(), owner); err != nil {
+			return ServiceCenterConfig{}, err
+		}
 		if _, err := tx.Client().ExecContext(ctx, `SELECT id FROM users WHERE id=$1 AND deleted_at IS NULL FOR UPDATE`, owner); err != nil {
 			return ServiceCenterConfig{}, err
 		}
@@ -952,6 +955,37 @@ func (s *ServiceCenterService) syncOnboardingSubscriptions(ctx context.Context, 
 	return activeGroups, nil
 }
 
+// lockUserSubscriptionPlatforms takes the user's platform locks, in platform
+// order, before the caller locks the users row. Assign, redeem and switch take
+// a platform lock first and then touch the users row (the subscription INSERT's
+// foreign key check), so reconciliation must use the same order to avoid deadlocks.
+func lockUserSubscriptionPlatforms(ctx context.Context, client *dbent.Client, userID int64) error {
+	rows, err := client.QueryContext(ctx, `SELECT DISTINCT platform FROM groups WHERE deleted_at IS NULL ORDER BY platform`)
+	if err != nil {
+		return err
+	}
+	var platforms []string
+	for rows.Next() {
+		var platform string
+		if err := rows.Scan(&platform); err != nil {
+			_ = rows.Close()
+			return err
+		}
+		platforms = append(platforms, platform)
+	}
+	err = rows.Err()
+	_ = rows.Close()
+	if err != nil {
+		return err
+	}
+	for _, platform := range platforms {
+		if _, err := client.ExecContext(ctx, UserSubscriptionPlatformLockSQL, userID, platform); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
 func (s *ServiceCenterService) mutateUser(ctx context.Context, userID, accountID int64, mutate func(context.Context) error) error {
 	tx, err := s.db.Tx(ctx)
 	if err != nil {
@@ -960,6 +994,9 @@ func (s *ServiceCenterService) mutateUser(ctx context.Context, userID, accountID
 	defer func() { _ = tx.Rollback() }()
 	ctx = dbent.NewTxContext(ctx, tx)
 	if _, err := tx.Client().ExecContext(ctx, `SELECT id FROM onboarding_config WHERE id=1 FOR SHARE`); err != nil {
+		return err
+	}
+	if err := lockUserSubscriptionPlatforms(ctx, tx.Client(), userID); err != nil {
 		return err
 	}
 	if _, err := tx.Client().ExecContext(ctx, `SELECT id FROM users WHERE id=$1 AND deleted_at IS NULL FOR UPDATE`, userID); err != nil {

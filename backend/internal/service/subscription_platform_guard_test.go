@@ -177,3 +177,14 @@ func (s *platformSubRepoStub) UpdateNotes(_ context.Context, id int64, notes str
 	s.byID[id].Notes = notes
 	return nil
 }
+
+// A user who already held two same-platform groups before the rule existed can
+// still renew either of them (spec: same-group renewal keeps working).
+func TestCheckPlatformSlot_AllowsHeldGroupForExistingDuplicates(t *testing.T) {
+	svc, repo := newPlatformGuardFixture()
+	seedPlatformSub(repo, 10, 7, 1, SubscriptionStatusActive)
+	seedPlatformSub(repo, 11, 7, 2, SubscriptionStatusActive)
+
+	require.NoError(t, svc.CheckPlatformSlot(context.Background(), 7, &Group{ID: 1, Platform: PlatformOpenAI}))
+	require.NoError(t, svc.CheckPlatformSlot(context.Background(), 7, &Group{ID: 2, Platform: PlatformOpenAI}))
+}

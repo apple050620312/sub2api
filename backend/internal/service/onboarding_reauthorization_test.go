@@ -123,6 +123,7 @@ func TestOnboardingReauthorizationPreservesSettingsAndQuotaAfterCommit(t *testin
 			svc := NewServiceCenterService(client, admin, &OpenAIOAuthService{}, &SubscriptionService{userSubRepo: repo, groupRepo: onboardingTestGroups()}, nil, nil, invalidator)
 			mock.ExpectBegin()
 			mock.ExpectExec("SELECT id FROM onboarding_config").WillReturnResult(sqlmock.NewResult(0, 1))
+			mock.ExpectQuery("SELECT DISTINCT platform FROM groups").WillReturnRows(sqlmock.NewRows([]string{"platform"}))
 			mock.ExpectExec("SELECT id FROM users").WithArgs(int64(7)).WillReturnResult(sqlmock.NewResult(0, 1))
 			mock.ExpectExec("SELECT id FROM accounts").WithArgs(int64(42)).WillReturnResult(sqlmock.NewResult(0, 1))
 			rejected := scenario == "foreign" || scenario == "wrong_identity" || scenario == "missing_refresh"

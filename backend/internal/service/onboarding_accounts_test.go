@@ -223,6 +223,7 @@ func TestOnboardingAccountMutationsCheckOwnershipAndReconcile(t *testing.T) {
 			svc := NewServiceCenterService(client, admin, nil, &SubscriptionService{userSubRepo: repo, groupRepo: onboardingTestGroups()}, nil, nil, nil)
 			mock.ExpectBegin()
 			mock.ExpectExec("SELECT id FROM onboarding_config").WillReturnResult(sqlmock.NewResult(0, 1))
+			mock.ExpectQuery("SELECT DISTINCT platform FROM groups").WillReturnRows(sqlmock.NewRows([]string{"platform"}))
 			mock.ExpectExec("SELECT id FROM users").WithArgs(int64(7)).WillReturnResult(sqlmock.NewResult(0, 1))
 			mock.ExpectExec("SELECT id FROM accounts").WithArgs(int64(42)).WillReturnResult(sqlmock.NewResult(0, 1))
 			if action != "foreign" && action != "admin_error" {

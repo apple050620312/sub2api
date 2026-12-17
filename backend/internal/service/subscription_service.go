@@ -421,10 +421,14 @@ func (s *SubscriptionService) CheckPlatformSlot(ctx context.Context, userID int6
 	if err != nil {
 		return fmt.Errorf("list subscriptions on platform: %w", err)
 	}
+	// Holding the target group means this is a renewal, which stays allowed even
+	// for users who held several same-platform groups before the rule existed.
 	for _, sub := range subs {
 		if sub.GroupID == group.ID {
-			continue
+			return nil
 		}
+	}
+	for _, sub := range subs {
 		name := ""
 		if sub.Group != nil {
 			name = sub.Group.Name

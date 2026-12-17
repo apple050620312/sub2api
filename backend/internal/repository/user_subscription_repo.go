@@ -700,9 +700,7 @@ func (r *userSubscriptionRepository) LockUserPlatform(ctx context.Context, userI
 	if tx == nil {
 		return errors.New("lock user subscription platform: transaction required")
 	}
-	_, err := tx.Client().ExecContext(ctx,
-		`SELECT pg_advisory_xact_lock(hashtextextended('user_subscription_platform:' || $1::text || ':' || $2::text, 0))`,
-		userID, platform)
+	_, err := tx.Client().ExecContext(ctx, service.UserSubscriptionPlatformLockSQL, userID, platform)
 	return err
 }
 

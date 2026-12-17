@@ -121,7 +121,9 @@ func TestSubscriptionSwitch_TargetHasSoftDeletedRow(t *testing.T) {
 	key, err := client.APIKey.Create().SetUserID(f.userID).SetGroupID(f.groupA).
 		SetKey(fmt.Sprintf("sk-switch-%d", time.Now().UnixNano())).SetName("switch").SetStatus(service.StatusActive).Save(ctx)
 	require.NoError(t, err)
-	t.Cleanup(func() { _, _ = integrationDB.ExecContext(context.Background(), "DELETE FROM api_keys WHERE id = $1", key.ID) })
+	t.Cleanup(func() {
+		_, _ = integrationDB.ExecContext(context.Background(), "DELETE FROM api_keys WHERE id = $1", key.ID)
+	})
 
 	switcher := service.NewSubscriptionSwitchService(f.subscription, NewGroupRepository(client, integrationDB), f.subs, NewAPIKeyRepository(client, integrationDB), nil)
 	result, err := switcher.Switch(ctx, service.SubscriptionSwitchInput{SubscriptionID: sub.ID, TargetGroupID: f.groupB, ActorUserID: 1, Notes: "it"})
