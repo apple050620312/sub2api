@@ -6,7 +6,8 @@
 - 同步前的版本保存在 `backup-pre-v0.2.30-20261218`，並已推送到 fork。
 - fork 的服務中心功能集中在 `/service-center` 與 `/admin/service-center`；管理員服務管理頁包含 5 小時用量、帳號／Discord／引導配置、訂閱管理與外觀設定。
 - 重置監測功能已從產品介面與啟動流程移除。歷史資料表與舊服務檔案仍保留作為資料相容紀錄，禁止重新接回產品路由或自動啟動。
-- 管理員自訂 CSS 使用設定鍵 `panel_custom_css`，由 `/api/v1/settings/custom.css` 提供給所有面板訪客；編輯器位於服務管理的「外觀」頁。
+- 管理員自訂 CSS 使用設定鍵 `panel_custom_css`，由 `/api/v1/settings/custom.css` 提供給所有面板訪客；編輯器位於服務管理的「外觀」頁，支援多檔案、各自啟用與排序。
+- 內建 CSS 主題放在 `backend/internal/service/assets/panel-design-theme.css`，根據使用者提供的深色與淺色設計稿製作，首次提供時預設停用；升級舊單檔設定時必須保留原樣式。
 - 服務中心重構必須保留原有引導、帳號重新授權與詳情、API Key 選擇／建立、CC Switch 匯入、用量排行及分頁；服務管理必須保留 Discord 綁定、帳號分配、訂閱檔位與同平台分組切換。重置監測是使用者明確要求移除的例外。
 
 ## 須注意事項
@@ -15,10 +16,11 @@
 - 綁定、解除綁定、暫停、恢復與刪除帳號都必須經過 `ServiceCenterService.mutateUser`，在同一交易內重新計算帳號等值與訂閱狀態。
 - 修改自動訂閱對帳時，必須維持平台鎖、使用者列鎖、帳號列鎖的順序，避免與訂閱指派流程死鎖。
 - 同平台若已有其他手動訂閱，不得覆蓋該訂閱；自動訂閱變更檔位時須保留原有用量和到期時間，並同步處理 API Key 所屬分組。
-- 自訂 CSS 上限為 256 KiB，只能作為 CSS 回應傳送；不可加入 HTML、JavaScript 或 `<script>`。所有 CSS 都會套用到整個面板。
+- 自訂 CSS 最多 64 個檔案，每檔上限 256 KiB、總計 1 MiB；樣式由上而下載入，須保留舊版單檔設定的相容性。所有已啟用 CSS 都套用到整個面板；不可將內容當作 HTML 或 JavaScript 執行。
 - CSS 編輯器必須保留預覽、匯出、還原連結與 `disable_custom_css=1` 救援流程。
 - 優先使用既有元件與共用 class，例如 `DataTable`、`Select`、`Input`、`TextArea`、`Toggle`、`BaseDialog`、`Pagination`、`StatusBadge`；不要為相同用途新增元件。
 - 修改 Vue 元件時要同時檢查中英文 locale、行動版 DataTable 呈現與既有測試 stub。
+- 服務中心與服務管理的用量控件須保持較大的可讀尺寸，使用既有 `UsageProgressBar` 的 `size="large"`，其他頁面的預設尺寸不變。
 
 ## 交接事項
 

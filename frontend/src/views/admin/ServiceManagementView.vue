@@ -6,8 +6,8 @@
           <h1 class="text-2xl font-bold text-gray-900 dark:text-white">{{ t('serviceCenter.adminTitle') }}</h1>
           <p class="mt-1 text-sm text-gray-500 dark:text-gray-400">{{ t('serviceCenter.description') }}</p>
         </div>
-        <button class="btn btn-secondary inline-flex h-9 w-9 items-center justify-center" :disabled="loading" :title="t('admin.pressure5hPage.refresh')" @click="load">
-          <Icon name="refresh" size="sm" :class="{ 'animate-spin': loading }" />
+        <button type="button" class="flex h-8 w-8 items-center justify-center rounded-lg bg-gray-100 text-gray-500 transition-colors hover:bg-gray-200 dark:bg-dark-700 dark:text-gray-400 dark:hover:bg-dark-600" :disabled="refreshingCurrent" :title="t('common.refresh')" :aria-label="t('common.refresh')" @click="refreshCurrent">
+          <Icon name="refresh" size="sm" :stroke-width="2" :class="{ 'animate-spin': refreshingCurrent }" />
         </button>
       </header>
       <div class="flex flex-wrap gap-2 rounded-xl border border-gray-200 bg-white p-2 dark:border-dark-700 dark:bg-dark-800" role="tablist" :aria-label="t('serviceCenter.adminTitle')">
@@ -49,7 +49,7 @@
             <div class="border-b border-gray-100 p-6 dark:border-dark-700"><h2 class="font-semibold">{{ t('admin.pressure5hPage.users') }}</h2><p class="mt-2 text-sm text-gray-500">五小时额度为有效订阅七天美元额度的 15%。非尖峰不额外限流。</p></div>
             <DataTable :columns="columns" :data="overview.users" row-key="user_id" :actions-count="2">
               <template #cell-email="{ row }"><p class="whitespace-nowrap font-medium">{{ row.email || '已删除用户' }}</p><span class="mt-1 inline-block text-xs text-gray-500">{{ t(`admin.pressure5hPage.${row.active ? 'active' : 'inactive'}`) }}</span></template>
-              <template #cell-usage="{ row }"><div class="w-44"><div role="progressbar" :aria-label="t('admin.pressure5hPage.usage')" aria-valuemin="0" aria-valuemax="100" :aria-valuenow="Math.min(Math.max(row.usage_percent, 0), 100)" :aria-valuetext="`${row.usage_percent.toFixed(1)}%`"><UsageProgressBar :label="t('admin.pressure5hPage.usage')" :utilization="row.usage_percent" color="emerald" label-width="auto" /></div><p class="mt-2 text-xs text-gray-500">{{ money(row.usage_usd) }} / {{ money(row.limit_usd) }}</p></div></template>
+              <template #cell-usage="{ row }"><div class="w-64 max-w-full"><div role="progressbar" :aria-label="t('admin.pressure5hPage.usage')" aria-valuemin="0" aria-valuemax="100" :aria-valuenow="Math.min(Math.max(row.usage_percent, 0), 100)" :aria-valuetext="`${row.usage_percent.toFixed(1)}%`"><UsageProgressBar :label="t('admin.pressure5hPage.usage')" :utilization="row.usage_percent" color="emerald" label-width="auto" size="large" /></div><p class="mt-2 text-sm text-gray-500">{{ money(row.usage_usd) }} / {{ money(row.limit_usd) }}</p></div></template>
               <template #cell-remaining_percent="{ value }">{{ value.toFixed(1) }}%</template>
               <template #cell-recover_at="{ value }"><span class="whitespace-nowrap">{{ formatTime(value) }}</span></template>
               <template #cell-actions="{ row }"><div class="flex flex-wrap gap-2"><button class="btn btn-secondary btn-sm" :disabled="saving" :aria-pressed="row.exempt" @click="askAction(row, 'exempt')">{{ row.exempt ? '取消豁免' : '豁免限流' }}</button><button class="btn btn-secondary btn-sm" :disabled="saving" @click="askAction(row, 'reset')">重置用量</button></div></template>
@@ -125,7 +125,7 @@
       <div v-if="managementDetail" class="space-y-6">
         <p class="break-all text-sm text-gray-500">{{ managementDetail.email || '未提供邮箱' }} · {{ serviceAccountPlanLabel(managementDetail.plan_type) }}</p>
         <dl class="grid grid-cols-1 gap-x-6 gap-y-5 text-sm sm:grid-cols-2"><div v-for="item in managementDetailItems" :key="item.label"><dt class="text-gray-500">{{ item.label }}</dt><dd class="mt-1 break-words font-medium">{{ item.value }}</dd></div></dl>
-        <div v-for="window in managementDetailWindows" :key="window.label" class="space-y-2"><UsageProgressBar :label="window.label" :utilization="window.value || 0" :utilization-unknown="window.value === undefined" color="emerald" label-width="auto" /><p class="text-xs text-gray-500">{{ window.value === undefined ? '暂无上游用量数据' : `重置时间：${managementDetailTime(window.reset)}` }}</p></div>
+        <div v-for="window in managementDetailWindows" :key="window.label" class="space-y-2"><UsageProgressBar :label="window.label" :utilization="window.value || 0" :utilization-unknown="window.value === undefined" color="emerald" label-width="auto" size="large" /><p class="text-xs text-gray-500">{{ window.value === undefined ? '暂无上游用量数据' : `重置时间：${managementDetailTime(window.reset)}` }}</p></div>
       </div>
     </BaseDialog>
     <ConfirmDialog :show="!!managementConfirmation" :title="managementConfirmation?.title || ''" :message="managementConfirmation?.message || ''" :danger="managementConfirmation?.danger" @cancel="managementConfirmation = null" @confirm="managementConfirm" />
@@ -172,20 +172,39 @@
         <div v-if="cssLoading" class="flex justify-center p-10"><LoadingSpinner /></div>
         <div v-else class="space-y-5 p-6">
           <div class="flex items-center justify-between gap-4"><div><p class="font-medium">{{ t('serviceCenter.appearance.enabled') }}</p><p class="mt-1 text-sm text-gray-500">{{ t('serviceCenter.appearance.enabledHint') }}</p></div><Toggle v-model="cssDraft.enabled" :aria-label="t('serviceCenter.appearance.enabled')" /></div>
-          <TextArea id="panel-custom-css-editor" v-model="cssDraft.css" :label="t('serviceCenter.appearance.editor')" :rows="18" placeholder="/* CSS */" />
+          <div class="space-y-3">
+            <div class="flex flex-wrap items-center justify-between gap-3"><div><h3 class="font-semibold">{{ t('serviceCenter.appearance.files') }}</h3><p class="mt-1 text-sm text-gray-500">{{ t('serviceCenter.appearance.orderHint') }}</p></div><button type="button" class="btn btn-secondary" :disabled="cssDraft.files.length >= 64" @click="addCssFile">{{ t('serviceCenter.appearance.addFile') }}</button></div>
+            <p v-if="!cssDraft.files.length" class="rounded-lg bg-gray-50 p-4 text-sm text-gray-500 dark:bg-dark-700">{{ t('serviceCenter.appearance.noFiles') }}</p>
+            <ol v-else class="space-y-2">
+              <li v-for="(file, index) in cssDraft.files" :key="file.id" class="flex flex-wrap items-center gap-2 rounded-lg border border-gray-200 p-3 dark:border-dark-700" :class="selectedCssId === file.id ? 'border-primary-500 bg-primary-50 dark:bg-primary-900/20' : ''">
+                <span class="w-8 text-sm text-gray-500">{{ index + 1 }}</span>
+                <button type="button" class="min-w-32 flex-1 break-all text-left font-medium text-primary-600" :aria-pressed="selectedCssId === file.id" @click="selectedCssId = file.id">{{ file.name || t('serviceCenter.appearance.unnamed') }}</button>
+                <Toggle v-model="file.enabled" :aria-label="`${t('serviceCenter.appearance.fileEnabled')}: ${file.name}`" />
+                <button type="button" class="btn btn-secondary btn-sm" :disabled="index === 0" :aria-label="`${t('serviceCenter.appearance.moveUp')}: ${file.name}`" @click="moveCssFile(index, -1)">↑</button>
+                <button type="button" class="btn btn-secondary btn-sm" :disabled="index === cssDraft.files.length - 1" :aria-label="`${t('serviceCenter.appearance.moveDown')}: ${file.name}`" @click="moveCssFile(index, 1)">↓</button>
+                <button type="button" class="btn btn-danger btn-sm" :aria-label="`${t('serviceCenter.appearance.remove')}: ${file.name}`" @click="cssDeleting = file">{{ t('serviceCenter.appearance.remove') }}</button>
+              </li>
+            </ol>
+          </div>
+          <div v-if="selectedCssFile" class="space-y-4 border-t border-gray-100 pt-5 dark:border-dark-700">
+            <Input id="panel-custom-css-name" v-model="selectedCssFile.name" :label="t('serviceCenter.appearance.fileName')" />
+            <TextArea id="panel-custom-css-editor" v-model="selectedCssFile.css" :label="t('serviceCenter.appearance.editor')" :rows="18" placeholder="/* CSS */" />
+          </div>
           <p class="text-sm text-gray-500">{{ t('serviceCenter.appearance.limit') }}</p>
           <div class="flex flex-wrap gap-2">
             <button type="button" class="btn btn-secondary" @click="toggleCssPreview">{{ t(previewingCSS ? 'serviceCenter.appearance.stopPreview' : 'serviceCenter.appearance.preview') }}</button>
             <button type="button" class="btn btn-secondary" @click="cssFileInput?.click()">{{ t('serviceCenter.appearance.import') }}</button>
-            <input ref="cssFileInput" type="file" accept=".css,text/css" class="hidden" @change="importCss" />
-            <button type="button" class="btn btn-secondary" @click="exportCss">{{ t('serviceCenter.appearance.export') }}</button>
+            <input ref="cssFileInput" type="file" accept=".css,text/css" multiple class="hidden" @change="importCss" />
+            <button type="button" class="btn btn-secondary" :disabled="!selectedCssFile" @click="exportCss">{{ t('serviceCenter.appearance.export') }}</button>
             <button type="button" class="btn btn-primary ml-auto" :disabled="cssSaving || !cssLoaded" @click="saveCss">{{ t(cssSaving ? 'serviceCenter.appearance.saving' : 'serviceCenter.appearance.save') }}</button>
           </div>
           <p v-if="previewingCSS" role="status" class="rounded-lg bg-primary-50 p-3 text-sm text-primary-700 dark:bg-primary-900/20 dark:text-primary-300">{{ t('serviceCenter.appearance.previewHint') }}</p>
           <p class="rounded-lg bg-amber-50 p-4 text-sm text-amber-800 dark:bg-amber-900/20 dark:text-amber-300">{{ t('serviceCenter.appearance.recovery') }} <a :href="recoveryURL" class="break-all underline">{{ recoveryURL }}</a></p>
         </div>
+        <ConfirmDialog :show="!!cssDeleting" :title="t('serviceCenter.appearance.remove')" :message="t('serviceCenter.appearance.removeConfirm', { name: cssDeleting?.name || '' })" danger @cancel="cssDeleting = null" @confirm="removeCssFile" />
       </section>
       <ConfirmDialog :show="!!confirmation" :title="confirmation?.title || ''" :message="confirmation?.message || ''" @cancel="confirmation = null" @confirm="confirmAction" />
+      <ConfirmDialog :show="refreshConfirmation" :title="t('common.refresh')" :message="t('serviceCenter.unsavedRefresh')" danger @cancel="refreshConfirmation = false" @confirm="confirmRefresh" />
     </div>
   </AppLayout>
 </template>
@@ -210,7 +229,7 @@ import { useAppStore } from '@/stores/app'
 import { serviceAccountPlanLabel } from '@/utils/serviceCenter'
 import LoadingSpinner from '@/components/common/LoadingSpinner.vue'
 import { getDynamic5hPressureConfig, getDynamic5hPressureOverview, resetDynamic5hUser, setDynamic5hPressureConfig, setDynamic5hUserPolicy } from '@/api/admin/dashboard'
-import { getPanelCustomCSS, updatePanelCustomCSS } from '@/api/admin/serviceCenter'
+import { getPanelCustomCSS, updatePanelCustomCSS, type PanelCustomCSS, type PanelCustomCSSFile } from '@/api/admin/serviceCenter'
 import { subscriptionsAPI, type SubscriptionPlatformConflict } from '@/api/admin/subscriptions'
 import { getAll as getAllGroups } from '@/api/admin/groups'
 import { searchUsers, type SimpleUser } from '@/api/admin/usage'
@@ -237,6 +256,7 @@ const managementSearch = ref('')
 const managementGroupOptions = ref<Array<{ value: number; label: string }>>([{ value: 0, label: '不自动分配订阅' }])
 const managementEmptyRules = () => Object.fromEntries(managementTiers.map(tier => [tier.key, { group_id: 0, validity_days: 30 }]))
 const managementForm = reactive<ServiceCenterConfig & { account_template_id: number; discord: ServiceCenterConfig['discord'] & { client_secret: string; bot_token: string } }>({ enabled: true, account_template_id: 0, discord: { client_id: '', client_secret: '', bot_token: '', client_secret_configured: false, bot_token_configured: false, guild_id: '', role_id: '', redirect_uri: '' }, subscription_rules: managementEmptyRules(), openai_redirect_uri: '', ccswitch_download_url: '' })
+let managementSavedSnapshot = ''
 const managementUserColumns = [{ key: 'email', label: '用户' }, { key: 'discord', label: 'Discord' }, { key: 'accounts', label: 'GPT 账号' }, { key: 'account_units', label: '有效贡献' }, { key: 'subscriptions', label: '自动订阅' }, { key: 'actions', label: '操作' }]
 const managementFilteredUsers = computed(() => (managementOverview.value?.users || []).filter(user => `${user.email} ${user.username} ${user.discord?.discord_username || ''} ${user.accounts.map(account => `${account.name} ${account.email}`).join(' ')}`.toLowerCase().includes(managementSearch.value.toLowerCase())))
 const managementDetail = ref<ServiceAccountSummary | null>(null)
@@ -260,6 +280,7 @@ async function managementLoad() {
     managementOverview.value = data
     const rules = { ...managementEmptyRules(), ...structuredClone(data.config.subscription_rules) }
     Object.assign(managementForm, data.config, { account_template_id: data.config.account_template_id || 0, discord: { ...data.config.discord, client_secret: '', bot_token: '' }, subscription_rules: rules })
+    managementSavedSnapshot = JSON.stringify(managementForm)
     managementGroupOptions.value = [{ value: 0, label: '不自动分配订阅' }, ...groups.filter(group => group.subscription_type === 'subscription' && group.status === 'active').map(group => ({ value: group.id, label: group.name }))]
   } catch (error) { app.showError(managementErrorMessage(error)) } finally { managementLoading.value = false }
 }
@@ -443,7 +464,11 @@ async function submitSwitchGroup() {
   } finally { switching.value = false }
 }
 
-const cssDraft = ref({ enabled: false, css: '' })
+const cssDraft = ref<PanelCustomCSS>({ enabled: false, files: [] })
+let cssSavedSnapshot = ''
+const selectedCssId = ref('')
+const selectedCssFile = computed(() => cssDraft.value.files.find(file => file.id === selectedCssId.value))
+const cssDeleting = ref<PanelCustomCSSFile | null>(null)
 const cssLoaded = ref(false)
 const cssLoading = ref(false)
 const cssSaving = ref(false)
@@ -452,22 +477,47 @@ const cssFileInput = ref<HTMLInputElement | null>(null)
 const recoveryURL = `${window.location.origin}${window.location.pathname}?tab=appearance&disable_custom_css=1`
 async function loadCss() {
   cssLoading.value = true
-  try { cssDraft.value = await getPanelCustomCSS(); cssLoaded.value = true }
+  try { cssDraft.value = await getPanelCustomCSS(); selectedCssId.value = cssDraft.value.files[0]?.id || ''; cssSavedSnapshot = JSON.stringify(cssDraft.value); cssLoaded.value = true }
   catch { app.showError(t('serviceCenter.appearance.loadError')) }
   finally { cssLoading.value = false }
 }
 function toggleCssPreview() {
   previewingCSS.value = !previewingCSS.value
-  if (previewingCSS.value) previewPanelCustomCss(cssDraft.value.css)
+  if (previewingCSS.value) previewPanelCustomCss(cssDraft.value.files.filter(file => file.enabled).map(file => file.css))
   else stopPanelCustomCssPreview()
 }
-watch(() => cssDraft.value.css, css => { if (previewingCSS.value) previewPanelCustomCss(css) })
+watch(() => cssDraft.value.files, files => { if (previewingCSS.value) previewPanelCustomCss(files.filter(file => file.enabled).map(file => file.css)) }, { deep: true })
+function createCssFile(name: string, css = ''): PanelCustomCSSFile {
+  return { id: `css-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 12)}`, name, enabled: true, css }
+}
+function addCssFile() {
+  if (cssDraft.value.files.length >= 64) return
+  const file = createCssFile(`custom-${cssDraft.value.files.length + 1}.css`)
+  cssDraft.value.files.push(file)
+  selectedCssId.value = file.id
+}
+function moveCssFile(index: number, direction: -1 | 1) {
+  const target = index + direction
+  if (target < 0 || target >= cssDraft.value.files.length) return
+  const [file] = cssDraft.value.files.splice(index, 1)
+  if (file) cssDraft.value.files.splice(target, 0, file)
+}
+function removeCssFile() {
+  if (!cssDeleting.value) return
+  const index = cssDraft.value.files.findIndex(file => file.id === cssDeleting.value?.id)
+  if (index >= 0) cssDraft.value.files.splice(index, 1)
+  if (!selectedCssFile.value) selectedCssId.value = cssDraft.value.files[Math.max(0, index - 1)]?.id || ''
+  cssDeleting.value = null
+}
 async function saveCss() {
   if (cssSaving.value || !cssLoaded.value) return
-  if (new TextEncoder().encode(cssDraft.value.css).length > 256 * 1024) { app.showError(t('serviceCenter.appearance.tooLarge')); return }
+  const sizes = cssDraft.value.files.map(file => new TextEncoder().encode(file.css).length)
+  if (sizes.some(size => size > 256 * 1024) || sizes.reduce((sum, size) => sum + size, 0) > 1024 * 1024) { app.showError(t('serviceCenter.appearance.tooLarge')); return }
+  if (cssDraft.value.files.some(file => !file.name.trim() || [...file.name].length > 120)) { app.showError(t('serviceCenter.appearance.invalidName')); return }
   cssSaving.value = true
   try {
-    cssDraft.value = await updatePanelCustomCSS({ ...cssDraft.value })
+    cssDraft.value = await updatePanelCustomCSS({ enabled: cssDraft.value.enabled, files: cssDraft.value.files.map(file => ({ ...file })) })
+    cssSavedSnapshot = JSON.stringify(cssDraft.value)
     previewingCSS.value = false
     reloadPanelCustomCss()
     app.showSuccess(t('serviceCenter.appearance.saved'))
@@ -476,20 +526,43 @@ async function saveCss() {
 }
 async function importCss(event: Event) {
   const input = event.target as HTMLInputElement
-  const file = input.files?.[0]
+  const files = Array.from(input.files || [])
   input.value = ''
-  if (!file) return
-  if (file.size > 256 * 1024) { app.showError(t('serviceCenter.appearance.tooLarge')); return }
-  try { cssDraft.value.css = await file.text() }
+  if (!files.length) return
+  if (files.length + cssDraft.value.files.length > 64) { app.showError(t('serviceCenter.appearance.tooMany')); return }
+  if (files.some(file => file.size > 256 * 1024) || files.reduce((sum, file) => sum + file.size, 0) + cssDraft.value.files.reduce((sum, file) => sum + new TextEncoder().encode(file.css).length, 0) > 1024 * 1024) { app.showError(t('serviceCenter.appearance.tooLarge')); return }
+  try {
+    const imported = await Promise.all(files.map(async file => createCssFile(file.name, await file.text())))
+    cssDraft.value.files.push(...imported)
+    selectedCssId.value = imported[0]?.id || selectedCssId.value
+  }
   catch { app.showError(t('serviceCenter.appearance.importError')) }
 }
 function exportCss() {
-  const url = URL.createObjectURL(new Blob([cssDraft.value.css], { type: 'text/css;charset=utf-8' }))
+  if (!selectedCssFile.value) return
+  const url = URL.createObjectURL(new Blob([selectedCssFile.value.css], { type: 'text/css;charset=utf-8' }))
   const link = document.createElement('a')
   link.href = url
-  link.download = 'sub2api-custom.css'
+  link.download = selectedCssFile.value.name.replace(/[\\/]/g, '_') || 'sub2api-custom.css'
   link.click()
   URL.revokeObjectURL(url)
+}
+const refreshConfirmation = ref(false)
+const refreshingCurrent = computed(() => tab.value === 'usage' ? loading.value : tab.value === 'appearance' ? cssLoading.value || cssSaving.value : tab.value === 'subscriptions' ? subscriptionsLoading.value || switching.value : managementLoading.value || managementBusy.value)
+function refreshCurrent() {
+  if ((tab.value === 'appearance' && cssLoaded.value && JSON.stringify(cssDraft.value) !== cssSavedSnapshot) ||
+      (isSetupTab.value && managementSavedSnapshot && JSON.stringify(managementForm) !== managementSavedSnapshot)) {
+    refreshConfirmation.value = true
+    return
+  }
+  confirmRefresh()
+}
+function confirmRefresh() {
+  refreshConfirmation.value = false
+  if (tab.value === 'appearance') { previewingCSS.value = false; stopPanelCustomCssPreview(); void loadCss() }
+  else if (tab.value === 'subscriptions') void loadSubscriptions()
+  else if (isSetupTab.value) void managementLoad()
+  else void load()
 }
 watch(tab, (next, previous) => {
   if (previous === 'appearance') { previewingCSS.value = false; stopPanelCustomCssPreview() }

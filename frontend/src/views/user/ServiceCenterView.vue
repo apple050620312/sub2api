@@ -29,7 +29,7 @@
               <span v-else class="rounded-full bg-emerald-100 px-3 py-1 text-sm font-semibold text-emerald-700 dark:bg-emerald-900/30 dark:text-emerald-300">{{ t('dynamic5h.available') }}</span>
             </div>
             <div role="progressbar" :aria-label="t('dynamic5h.usage')" aria-valuemin="0" aria-valuemax="100" :aria-valuenow="Math.min(Math.max(status.usage_percent, 0), 100)" :aria-valuetext="`${status.usage_percent.toFixed(1)}%`">
-              <UsageProgressBar :label="t('dynamic5h.usage')" :utilization="status.usage_percent" color="emerald" label-width="auto" />
+              <UsageProgressBar :label="t('dynamic5h.usage')" :utilization="status.usage_percent" color="emerald" label-width="auto" size="large" />
             </div>
             <p class="mt-3 text-sm text-gray-600 dark:text-gray-300">{{ money(status.usage_usd) }} / {{ money(status.limit_usd) }} · {{ t('dynamic5h.weeklyAllowance', { value: money(status.seven_day_limit_usd) }) }}</p>
             <p class="mt-3 text-sm font-medium" :class="warningClass">{{ t(`dynamic5h.warning.${status.warning_level || 'normal'}`) }}</p>
@@ -82,7 +82,7 @@
           <div class="space-y-6">
             <div v-for="(window, windowIndex) in poolWindows" :key="window.label" :data-testid="windowIndex === 0 ? 'pool-window-5h' : 'pool-window-7d'" class="w-full rounded-lg bg-gray-50 p-6 dark:bg-dark-700/50">
               <div v-if="window.used !== undefined" role="progressbar" :aria-label="`${window.label}平均用量`" aria-valuemin="0" aria-valuemax="100" :aria-valuenow="Math.min(Math.max(window.used, 0), 100)" :aria-valuetext="`${window.used.toFixed(1)}%`">
-                <UsageProgressBar :label="`${window.label}平均用量`" :utilization="window.used" color="emerald" label-width="auto" />
+                <UsageProgressBar :label="`${window.label}平均用量`" :utilization="window.used" color="emerald" label-width="auto" size="large" />
               </div>
               <p v-else class="text-lg text-gray-500">{{ window.label }}暂无窗口数据</p>
               <p class="mt-4 text-sm text-gray-500">
@@ -219,7 +219,7 @@
             <div v-for="item in setupDetails" :key="item.label"><dt class="text-gray-500">{{ item.label }}</dt><dd class="mt-1 break-words font-medium">{{ item.value }}</dd></div>
           </dl>
           <div v-for="window in setupWindows" :key="window.label" class="space-y-2">
-            <UsageProgressBar :label="window.label" :utilization="window.value || 0" :utilization-unknown="window.value === undefined" color="emerald" label-width="auto" />
+            <UsageProgressBar :label="window.label" :utilization="window.value || 0" :utilization-unknown="window.value === undefined" color="emerald" label-width="auto" size="large" />
             <p class="text-xs text-gray-500">{{ window.value === undefined ? '暂无上游用量数据' : `重置时间：${detailTime(window.reset)}` }}</p>
           </div>
         </div>

@@ -19,20 +19,21 @@ export function loadPanelCustomCss(): void {
 }
 
 /** Preview only in this browser; no other visitor sees an unsaved draft. */
-export function previewPanelCustomCss(css: string): void {
+export function previewPanelCustomCss(css: string | string[]): void {
   const link = document.getElementById(linkId) as HTMLLinkElement | null
   if (link) link.disabled = true
-  let style = document.getElementById(previewId) as HTMLStyleElement | null
-  if (!style) {
-    style = document.createElement('style')
-    style.id = previewId
+  document.querySelectorAll(`[data-${previewId}]`).forEach(element => element.remove())
+  for (const [index, content] of (Array.isArray(css) ? css : [css]).entries()) {
+    const style = document.createElement('style')
+    if (index === 0) style.id = previewId
+    style.setAttribute(`data-${previewId}`, '')
+    style.textContent = content
     document.head.appendChild(style)
   }
-  style.textContent = css
 }
 
 export function stopPanelCustomCssPreview(): void {
-  document.getElementById(previewId)?.remove()
+  document.querySelectorAll(`[data-${previewId}]`).forEach(element => element.remove())
   const link = document.getElementById(linkId) as HTMLLinkElement | null
   if (link) link.disabled = false
 }

@@ -4,6 +4,7 @@ FRONTEND_CRITICAL_VITEST := \
 	src/views/__tests__/serviceCenterPages.spec.ts \
 	src/views/__tests__/serviceCenterAccounts.spec.ts \
 	src/views/__tests__/serviceManagementSubscriptions.spec.ts \
+	src/views/__tests__/serviceManagementAppearance.spec.ts \
 	src/utils/__tests__/serviceCenter.spec.ts \
 	src/utils/__tests__/panelCustomCss.spec.ts \
 	src/i18n/__tests__/localeKeyCompleteness.spec.ts \
@@ -12,6 +13,7 @@ FRONTEND_CRITICAL_VITEST := \
 	src/api/__tests__/keys.bulkUpdate.spec.ts \
 	src/composables/__tests__/useModelWhitelist.spec.ts \
 	src/components/account/__tests__/OpenAIReferralCell.spec.ts \
+	src/components/account/__tests__/UsageProgressBar.spec.ts \
 	src/components/account/__tests__/OpenAIReferralCell.transport.spec.ts \
 	src/components/account/__tests__/OpenAIQuotaResetCell.spark_shadow.spec.ts \
 	src/constants/__tests__/platforms.spec.ts \

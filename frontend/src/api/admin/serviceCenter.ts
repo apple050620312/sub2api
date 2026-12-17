@@ -43,6 +43,13 @@ export async function getDiscordChannels(): Promise<Array<{ id: string; name: st
 
 export interface PanelCustomCSS {
   enabled: boolean
+  files: PanelCustomCSSFile[]
+}
+
+export interface PanelCustomCSSFile {
+  id: string
+  name: string
+  enabled: boolean
   css: string
 }
 

@@ -34,14 +34,14 @@
     </div>
 
     <!-- Progress bar row -->
-    <div class="flex items-center gap-1">
+    <div :class="size === 'large' ? 'flex w-full items-center gap-3' : 'flex items-center gap-1'">
       <!-- Label badge: minimum width for compact labels, or capped/truncated auto mode. -->
       <span :class="[labelSizeClass, labelClass]">
         {{ label }}
       </span>
 
       <!-- Progress bar container -->
-      <div class="h-1.5 w-8 shrink-0 overflow-hidden rounded-full bg-gray-200 dark:bg-gray-700">
+      <div :class="size === 'large' ? 'h-3 min-w-16 flex-1 overflow-hidden rounded-full bg-gray-200 dark:bg-gray-700' : 'h-1.5 w-8 shrink-0 overflow-hidden rounded-full bg-gray-200 dark:bg-gray-700'">
         <div
           :class="['h-full transition-all duration-300', barClass]"
           :style="{ width: barWidth }"
@@ -49,7 +49,7 @@
       </div>
 
       <!-- Percentage -->
-      <span :class="['w-[32px] shrink-0 text-right text-[10px] font-medium', textClass]">
+      <span :class="[size === 'large' ? 'min-w-16 shrink-0 text-right text-base font-semibold tabular-nums' : 'w-[32px] shrink-0 text-right text-[10px] font-medium', textClass]">
         {{ displayPercent }}
       </span>
 
@@ -82,8 +82,9 @@ const props = withDefaults(
     /** fixed: 最小宽度居中徽章；auto: 限宽截断左对齐（监控页组合标签） */
     labelWidth?: 'fixed' | 'auto'
     precisePercent?: boolean
+    size?: 'compact' | 'large'
   }>(),
-  { labelWidth: 'fixed' }
+  { labelWidth: 'fixed', size: 'compact' }
 )
 
 const { t } = useI18n()
@@ -129,7 +130,9 @@ const labelClass = computed(() => {
 
 // Keep short labels aligned, but let longer labels reserve space before the bar.
 const labelSizeClass = computed(() =>
-  props.labelWidth === 'auto'
+  props.size === 'large'
+    ? 'shrink-0 rounded px-2 py-1 text-left text-sm font-medium'
+    : props.labelWidth === 'auto'
     ? 'max-w-[72px] shrink-0 truncate rounded px-1 text-left text-[10px] font-medium'
     : 'min-w-[32px] shrink-0 whitespace-nowrap rounded px-1 text-center text-[10px] font-medium'
 )
@@ -181,6 +184,10 @@ const barWidth = computed(() => {
 // Display percentage (cap at 999% for readability)
 const displayPercent = computed(() => {
   if (props.utilizationUnknown) return '—'
+  if (props.size === 'large') {
+    const value = props.remainingCapacity ? Math.min(Math.max(props.utilization, 0), 100) : props.utilization
+    return value > 999 ? '>999%' : `${value.toFixed(1)}%`
+  }
   if (props.precisePercent && props.utilization > 0 && props.utilization < 100) {
     return props.utilization < 0.01 ? '<0.01%' : `${props.utilization.toFixed(2)}%`
   }

@@ -35,6 +35,16 @@ describe('UsageProgressBar', () => {
     wrapper.unmount()
   })
 
+  it('shows a larger service-center bar with one decimal and caps only its width', () => {
+    const wrapper = mount(UsageProgressBar, {
+      props: { label: '5h', utilization: 180.25, color: 'emerald', size: 'large' }
+    })
+    expect(wrapper.text()).toContain('180.3%')
+    expect(wrapper.find('.flex-1').classes()).toContain('h-3')
+    expect(wrapper.find('.flex-1 > div').attributes('style')).toContain('width: 100%')
+    wrapper.unmount()
+  })
+
   beforeEach(() => {
     vi.useFakeTimers()
     vi.setSystemTime(new Date('2026-03-17T00:00:00Z'))

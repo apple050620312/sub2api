@@ -2,28 +2,71 @@ package service
 
 import (
 	"context"
+	_ "embed"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"regexp"
+	"strings"
 	"unicode/utf8"
 
 	infraerrors "github.com/Wei-Shaw/sub2api/internal/pkg/errors"
 )
 
 const panelCustomCSSKey = "panel_custom_css"
+const builtInPanelCSSID = "builtin-design"
+
+//go:embed assets/panel-design-theme.css
+var builtInPanelCSS string
 
 // PanelCustomCSS is public styling configured by an administrator.
 type PanelCustomCSS struct {
+	Enabled bool                 `json:"enabled"`
+	Files   []PanelCustomCSSFile `json:"files"`
+	CSS     string               `json:"css,omitempty"` // Legacy single-file setting.
+	Version int                  `json:"version,omitempty"`
+}
+
+type PanelCustomCSSFile struct {
+	ID      string `json:"id"`
+	Name    string `json:"name"`
 	Enabled bool   `json:"enabled"`
 	CSS     string `json:"css"`
 }
 
-const MaxPanelCustomCSSBytes = 256 * 1024
+const (
+	MaxPanelCustomCSSBytes      = 256 * 1024
+	MaxPanelCustomCSSTotalBytes = 1024 * 1024
+	MaxPanelCustomCSSFiles      = 64
+)
+
+var panelCSSFileID = regexp.MustCompile(`^[A-Za-z0-9_-]{1,64}$`)
+
+func normalizePanelCustomCSS(settings PanelCustomCSS) PanelCustomCSS {
+	if settings.Files == nil {
+		settings.Files = []PanelCustomCSSFile{}
+		if settings.CSS != "" {
+			settings.Files = append(settings.Files, PanelCustomCSSFile{ID: "legacy", Name: "原有样式.css", Enabled: true, CSS: settings.CSS})
+		}
+	}
+	settings.CSS = ""
+	if settings.Version < 2 && len(settings.Files) < MaxPanelCustomCSSFiles {
+		found := false
+		for _, file := range settings.Files {
+			found = found || file.ID == builtInPanelCSSID
+		}
+		if !found {
+			settings.Files = append(settings.Files, PanelCustomCSSFile{ID: builtInPanelCSSID, Name: "内建主题（深色与浅色）.css", Enabled: false, CSS: builtInPanelCSS})
+		}
+	}
+	settings.Version = 2
+	return settings
+}
 
 func (s *SettingService) GetPanelCustomCSS(ctx context.Context) (PanelCustomCSS, error) {
 	value, err := s.settingRepo.GetValue(ctx, panelCustomCSSKey)
 	if errors.Is(err, ErrSettingNotFound) {
-		return PanelCustomCSS{}, nil
+		return normalizePanelCustomCSS(PanelCustomCSS{}), nil
 	}
 	if err != nil {
 		return PanelCustomCSS{}, fmt.Errorf("get panel custom CSS: %w", err)
@@ -32,12 +75,29 @@ func (s *SettingService) GetPanelCustomCSS(ctx context.Context) (PanelCustomCSS,
 	if err := json.Unmarshal([]byte(value), &settings); err != nil {
 		return PanelCustomCSS{}, fmt.Errorf("decode panel custom CSS: %w", err)
 	}
-	return settings, nil
+	return normalizePanelCustomCSS(settings), nil
 }
 
 func (s *SettingService) UpdatePanelCustomCSS(ctx context.Context, settings PanelCustomCSS) error {
-	if len(settings.CSS) > MaxPanelCustomCSSBytes || !utf8.ValidString(settings.CSS) {
-		return infraerrors.BadRequest("INVALID_PANEL_CSS", "CSS must be valid UTF-8 and at most 256 KiB")
+	if settings.Files != nil {
+		// A modern client explicitly controls the list, including removing the preset.
+		settings.Version = 2
+	}
+	settings = normalizePanelCustomCSS(settings)
+	if len(settings.Files) > MaxPanelCustomCSSFiles {
+		return infraerrors.BadRequest("INVALID_PANEL_CSS", "at most 64 CSS files are allowed")
+	}
+	seen := make(map[string]bool, len(settings.Files))
+	total := 0
+	for _, file := range settings.Files {
+		if !panelCSSFileID.MatchString(file.ID) || seen[file.ID] || !utf8.ValidString(file.Name) || strings.TrimSpace(file.Name) == "" || utf8.RuneCountInString(file.Name) > 120 || !utf8.ValidString(file.CSS) || len(file.CSS) > MaxPanelCustomCSSBytes {
+			return infraerrors.BadRequest("INVALID_PANEL_CSS", "invalid CSS file ID, name, content, or file size")
+		}
+		seen[file.ID] = true
+		total += len(file.CSS)
+	}
+	if total > MaxPanelCustomCSSTotalBytes {
+		return infraerrors.BadRequest("INVALID_PANEL_CSS", "CSS files exceed the total size limit of 1 MiB")
 	}
 	value, err := json.Marshal(settings)
 	if err != nil {

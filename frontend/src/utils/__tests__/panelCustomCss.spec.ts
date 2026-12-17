@@ -2,7 +2,7 @@ import { afterEach, describe, expect, it } from 'vitest'
 import { loadPanelCustomCss, previewPanelCustomCss, reloadPanelCustomCss, stopPanelCustomCssPreview } from '../panelCustomCss'
 
 afterEach(() => {
-  document.querySelectorAll('#panel-custom-css, #panel-custom-css-pending, #panel-custom-css-preview').forEach(element => element.remove())
+  document.querySelectorAll('#panel-custom-css, #panel-custom-css-pending, [data-panel-custom-css-preview]').forEach(element => element.remove())
   window.history.replaceState({}, '', '/')
 })
 
@@ -30,6 +30,15 @@ describe('panel custom CSS', () => {
     replacement.dispatchEvent(new Event('load'))
     expect(document.getElementById('panel-custom-css')).toBe(replacement)
     expect(published?.isConnected).toBe(false)
+  })
+
+  it('previews multiple stylesheets in order, with each import at the start of its own sheet', () => {
+    loadPanelCustomCss()
+    previewPanelCustomCss(['.card { color: blue }', '@import url("theme.css"); .card { color: red }'])
+    const previews = [...document.querySelectorAll('[data-panel-custom-css-preview]')]
+    expect(previews.map(element => element.textContent)).toEqual(['.card { color: blue }', '@import url("theme.css"); .card { color: red }'])
+    stopPanelCustomCssPreview()
+    expect(document.querySelectorAll('[data-panel-custom-css-preview]')).toHaveLength(0)
   })
 
   it('does not load saved CSS when using the recovery link', () => {
