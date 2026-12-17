@@ -81,7 +81,7 @@ func TestOnboardingTierChangesSuspendOnlyPreviousAutomaticTier(t *testing.T) {
 		{ID: 2, GroupID: 102, Status: SubscriptionStatusSuspended, StartsAt: now.Add(-time.Hour), ExpiresAt: now.Add(time.Hour), Notes: onboardingManagedNotes + ":account:account_paused"},
 		{ID: 3, GroupID: 999, Status: SubscriptionStatusActive, StartsAt: now.Add(-time.Hour), ExpiresAt: now.Add(time.Hour), Notes: "purchased"},
 	}}
-	svc := &ServiceCenterService{subscriptions: &SubscriptionService{userSubRepo: repo}}
+	svc := &ServiceCenterService{subscriptions: &SubscriptionService{userSubRepo: repo, groupRepo: onboardingTestGroups()}}
 	rules := map[string]OnboardingSubscriptionRule{"1": {GroupID: 101}, "2": {GroupID: 102}}
 	for _, count := range []int{2, 1} {
 		groups, err := svc.syncOnboardingSubscriptions(context.Background(), 7, selectOnboardingSubscription(count, rules), repo.subs, now)

@@ -156,6 +156,12 @@ func (s *PaymentService) validateSubOrder(ctx context.Context, req CreateOrderRe
 	if !group.IsSubscriptionType() {
 		return nil, infraerrors.BadRequest("GROUP_TYPE_MISMATCH", "group is not a subscription type")
 	}
+	// Reject before payment: fulfillment would fail on a same-platform conflict.
+	if s.subscriptionSvc != nil {
+		if err := s.subscriptionSvc.CheckPlatformSlot(ctx, req.UserID, group); err != nil {
+			return nil, err
+		}
+	}
 	return plan, nil
 }
 

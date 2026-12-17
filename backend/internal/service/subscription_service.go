@@ -41,7 +41,7 @@ var (
 	ErrSubscriptionNilInput        = infraerrors.BadRequest("SUBSCRIPTION_NIL_INPUT", "subscription input cannot be nil")
 	// ErrSubscriptionPlatformConflict: a user may hold one non-deleted subscription per group platform.
 	ErrSubscriptionPlatformConflict = infraerrors.Conflict("SUBSCRIPTION_PLATFORM_CONFLICT", "user already has a subscription on this platform")
-	ErrAdjustWouldExpire           = infraerrors.BadRequest("ADJUST_WOULD_EXPIRE", "adjustment would result in expired subscription (remaining days must be > 0)")
+	ErrAdjustWouldExpire            = infraerrors.BadRequest("ADJUST_WOULD_EXPIRE", "adjustment would result in expired subscription (remaining days must be > 0)")
 )
 
 // SubscriptionService 订阅服务

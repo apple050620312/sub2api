@@ -79,6 +79,51 @@ type onboardingTestSubscriptions struct {
 	err    error
 }
 
+func (repo *onboardingTestSubscriptions) LockUserPlatform(context.Context, int64, string) error {
+	return nil
+}
+
+// All test groups share one platform.
+func (repo *onboardingTestSubscriptions) ListByUserAndPlatform(_ context.Context, userID int64, _ string) ([]UserSubscription, error) {
+	var out []UserSubscription
+	for _, sub := range repo.subs {
+		if sub.UserID == userID {
+			out = append(out, sub)
+		}
+	}
+	return out, repo.err
+}
+
+func (repo *onboardingTestSubscriptions) Create(_ context.Context, sub *UserSubscription) error {
+	repo.writes++
+	sub.ID = int64(len(repo.subs) + 100)
+	repo.subs = append(repo.subs, *sub)
+	return repo.err
+}
+
+func onboardingTestGroups() GroupRepository {
+	return &platformGroupRepoStub{groups: map[int64]*Group{
+		9:   {ID: 9, Platform: PlatformOpenAI, SubscriptionType: SubscriptionTypeSubscription},
+		10:  {ID: 10, Platform: PlatformOpenAI, SubscriptionType: SubscriptionTypeSubscription},
+		11:  {ID: 11, Platform: PlatformOpenAI, SubscriptionType: SubscriptionTypeSubscription},
+		101: {ID: 101, Platform: PlatformOpenAI, SubscriptionType: SubscriptionTypeSubscription},
+		102: {ID: 102, Platform: PlatformOpenAI, SubscriptionType: SubscriptionTypeSubscription},
+		999: {ID: 999, Platform: PlatformAnthropic, SubscriptionType: SubscriptionTypeSubscription},
+	}}
+}
+
+func TestOnboardingSubscriptionSkipsWhenUserHoldsOtherGroupOnPlatform(t *testing.T) {
+	now := time.Now()
+	repo := &onboardingTestSubscriptions{subs: []UserSubscription{
+		{ID: 2, UserID: 7, GroupID: 10, Status: SubscriptionStatusActive, ExpiresAt: now.Add(24 * time.Hour), Notes: "purchased"},
+	}}
+	svc := &ServiceCenterService{subscriptions: &SubscriptionService{userSubRepo: repo, groupRepo: onboardingTestGroups()}}
+	active, err := svc.syncOnboardingSubscriptions(context.Background(), 7, map[int64]OnboardingSubscriptionRule{11: {GroupID: 11, ValidityDays: 30}}, repo.subs, now)
+	require.NoError(t, err)
+	require.Empty(t, active)
+	require.Zero(t, repo.writes)
+}
+
 func (repo *onboardingTestSubscriptions) ListByUserID(context.Context, int64) ([]UserSubscription, error) {
 	return append([]UserSubscription(nil), repo.subs...), repo.err
 }
@@ -108,7 +153,7 @@ func TestOnboardingSubscriptionEligibilityIsIdempotent(t *testing.T) {
 		{ID: 1, UserID: 7, GroupID: 9, Status: SubscriptionStatusActive, StartsAt: now.Add(-time.Hour), ExpiresAt: now.Add(24 * time.Hour), WeeklyUsageUSD: 8, Notes: onboardingManagedNotes + ":account"},
 		{ID: 2, UserID: 7, GroupID: 10, Status: SubscriptionStatusActive, ExpiresAt: now.Add(24 * time.Hour), Notes: "purchased"},
 	}}
-	svc := &ServiceCenterService{subscriptions: &SubscriptionService{userSubRepo: repo}}
+	svc := &ServiceCenterService{subscriptions: &SubscriptionService{userSubRepo: repo, groupRepo: onboardingTestGroups()}}
 	selected := map[int64]OnboardingSubscriptionRule{9: {GroupID: 9, ValidityDays: 30}}
 	for attempt := 0; attempt < 3; attempt++ {
 		_, err := svc.syncOnboardingSubscriptions(context.Background(), 7, selected, repo.subs, now)
@@ -175,7 +220,7 @@ func TestOnboardingAccountMutationsCheckOwnershipAndReconcile(t *testing.T) {
 			admin := &onboardingTestAdmin{accounts: []Account{account}}
 			now := time.Now()
 			repo := &onboardingTestSubscriptions{subs: []UserSubscription{{ID: 1, UserID: 7, GroupID: 9, StartsAt: now.Add(-time.Hour), ExpiresAt: now.Add(time.Hour), Status: SubscriptionStatusActive, Notes: onboardingManagedNotes + ":account"}}}
-			svc := NewServiceCenterService(client, admin, nil, &SubscriptionService{userSubRepo: repo}, nil, nil, nil)
+			svc := NewServiceCenterService(client, admin, nil, &SubscriptionService{userSubRepo: repo, groupRepo: onboardingTestGroups()}, nil, nil, nil)
 			mock.ExpectBegin()
 			mock.ExpectExec("SELECT id FROM onboarding_config").WillReturnResult(sqlmock.NewResult(0, 1))
 			mock.ExpectExec("SELECT id FROM users").WithArgs(int64(7)).WillReturnResult(sqlmock.NewResult(0, 1))

@@ -811,6 +811,9 @@ export default {
 
   // Redeem
   redeem: {
+    errors: {
+      SUBSCRIPTION_PLATFORM_CONFLICT: 'You already have a subscription on this platform. Contact an administrator to switch plans.',
+    },
     title: 'Redeem Code',
     description: 'Enter your redeem code to add balance or increase concurrency',
     currentBalance: 'Current Balance',

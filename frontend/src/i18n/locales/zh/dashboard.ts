@@ -815,6 +815,9 @@ export default {
 
   // Redeem
   redeem: {
+    errors: {
+      SUBSCRIPTION_PLATFORM_CONFLICT: '已有同平台订阅，请联系管理员切换方案',
+    },
     title: '兑换码',
     description: '输入兑换码以充值余额或增加并发数',
     currentBalance: '当前余额',

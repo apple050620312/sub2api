@@ -120,7 +120,7 @@ func TestOnboardingReauthorizationPreservesSettingsAndQuotaAfterCommit(t *testin
 			expires := now.Add(24 * time.Hour)
 			repo := &onboardingTestSubscriptions{subs: []UserSubscription{{ID: 1, UserID: 7, GroupID: 9, StartsAt: now.Add(-time.Hour), ExpiresAt: expires, Status: SubscriptionStatusActive, DailyUsageUSD: 2, WeeklyUsageUSD: 8, MonthlyUsageUSD: 16, Notes: onboardingManagedNotes + ":account"}}}
 			invalidator := &onboardingReauthorizationInvalidator{check: func() { require.NoError(t, mock.ExpectationsWereMet()) }}
-			svc := NewServiceCenterService(client, admin, &OpenAIOAuthService{}, &SubscriptionService{userSubRepo: repo}, nil, nil, invalidator)
+			svc := NewServiceCenterService(client, admin, &OpenAIOAuthService{}, &SubscriptionService{userSubRepo: repo, groupRepo: onboardingTestGroups()}, nil, nil, invalidator)
 			mock.ExpectBegin()
 			mock.ExpectExec("SELECT id FROM onboarding_config").WillReturnResult(sqlmock.NewResult(0, 1))
 			mock.ExpectExec("SELECT id FROM users").WithArgs(int64(7)).WillReturnResult(sqlmock.NewResult(0, 1))

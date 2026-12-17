@@ -10,6 +10,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"log/slog"
 	"net/http"
 	"net/url"
 	"sort"
@@ -891,10 +892,23 @@ func (s *ServiceCenterService) syncOnboardingSubscriptions(ctx context.Context, 
 		sub.Status, sub.Notes = status, notes
 		existing[sub.GroupID] = sub
 	}
+	groups := make(map[int64]*Group, len(selected))
+	for groupID := range selected {
+		group, err := s.subscriptions.groupRepo.GetByID(ctx, groupID)
+		if err != nil {
+			return nil, err
+		}
+		groups[groupID] = group
+	}
+	selected = pickOnePerPlatform(userID, selected, groups, subs)
 	for groupID, rule := range selected {
 		sub, exists := existing[groupID]
 		if !exists {
 			created, err := s.subscriptions.createSubscription(ctx, &AssignSubscriptionInput{UserID: userID, GroupID: groupID, ValidityDays: rule.ValidityDays, Notes: onboardingManagedNotes + ":account"})
+			if errors.Is(err, ErrSubscriptionPlatformConflict) {
+				slog.Warn("onboarding_subscription_platform_conflict", "user_id", userID, "group_id", groupID, "error", err)
+				continue
+			}
 			if err != nil {
 				return nil, err
 			}
@@ -1054,4 +1068,43 @@ func (s *ServiceCenterService) AdminOverview(ctx context.Context) (*ServiceManag
 		overview.UnassignedAccounts = accountsByOwner[0]
 	}
 	return overview, nil
+}
+
+// pickOnePerPlatform keeps one selected group per platform so onboarding never
+// creates a second subscription on a platform. A group the user already holds
+// wins; otherwise the smallest group id does. Skipped groups are logged.
+func pickOnePerPlatform(userID int64, selected map[int64]OnboardingSubscriptionRule, groups map[int64]*Group, existing []UserSubscription) map[int64]OnboardingSubscriptionRule {
+	held := make(map[int64]bool, len(existing))
+	for _, sub := range existing {
+		held[sub.GroupID] = true
+	}
+	winner := make(map[string]int64)
+	for groupID := range selected {
+		group := groups[groupID]
+		if group == nil {
+			continue
+		}
+		current, ok := winner[group.Platform]
+		switch {
+		case !ok:
+			winner[group.Platform] = groupID
+		case held[groupID] && !held[current]:
+			winner[group.Platform] = groupID
+		case held[groupID] == held[current] && groupID < current:
+			winner[group.Platform] = groupID
+		}
+	}
+	out := make(map[int64]OnboardingSubscriptionRule, len(winner))
+	for groupID, rule := range selected {
+		group := groups[groupID]
+		if group == nil {
+			continue
+		}
+		if winner[group.Platform] != groupID {
+			slog.Warn("onboarding_subscription_platform_skipped", "user_id", userID, "group_id", groupID, "platform", group.Platform)
+			continue
+		}
+		out[groupID] = rule
+	}
+	return out
 }

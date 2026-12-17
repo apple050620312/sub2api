@@ -27,7 +27,10 @@ vi.mock('@/stores/app', () => ({
 }))
 vi.mock('vue-i18n', async () => {
   const actual = await vi.importActual<typeof import('vue-i18n')>('vue-i18n')
-  return { ...actual, useI18n: () => ({ t: (key: string) => key }) }
+  const translations: Record<string, string> = {
+    'redeem.errors.SUBSCRIPTION_PLATFORM_CONFLICT': 'platform conflict text',
+  }
+  return { ...actual, useI18n: () => ({ t: (key: string) => translations[key] ?? key }) }
 })
 
 async function submitCode() {
@@ -237,5 +240,26 @@ describe('RedeemView refresh after redemption', () => {
     expect(showSuccess).not.toHaveBeenCalled()
     expect(showWarning).not.toHaveBeenCalled()
     wrapper.unmount()
+  })
+})
+
+describe('RedeemView platform conflict', () => {
+  beforeEach(() => {
+    vi.clearAllMocks()
+    getHistory.mockResolvedValue({ items: [], total: 0 })
+    vi.spyOn(console, 'error').mockImplementation(() => {})
+  })
+
+  afterEach(() => {
+    vi.restoreAllMocks()
+  })
+
+  it('shows the localized platform conflict message', async () => {
+    redeem.mockRejectedValue({ status: 409, reason: 'SUBSCRIPTION_PLATFORM_CONFLICT', message: 'user already has a subscription on this platform' })
+
+    const wrapper = await submitCode()
+
+    expect(wrapper.text()).toContain('platform conflict text')
+    expect(showError).toHaveBeenCalledWith('redeem.redeemFailed')
   })
 })
