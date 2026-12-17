@@ -565,3 +565,9 @@ func TestAdminService_AdminUpdateAPIKeyGroupID_Unbind_NoAllowedGroupUpdate(t *te
 	require.False(t, userRepo.addGroupCalled)
 	require.False(t, got.AutoGrantedGroupAccess)
 }
+
+func (userSubRepoStubForGroupUpdate) LockUserPlatform(context.Context, int64, string) error { return nil }
+
+func (userSubRepoStubForGroupUpdate) ListByUserAndPlatform(context.Context, int64, string) ([]UserSubscription, error) {
+	return nil, nil
+}

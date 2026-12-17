@@ -39,6 +39,8 @@ var (
 	ErrWeeklyLimitExceeded         = infraerrors.TooManyRequests("WEEKLY_LIMIT_EXCEEDED", "weekly usage limit exceeded")
 	ErrMonthlyLimitExceeded        = infraerrors.TooManyRequests("MONTHLY_LIMIT_EXCEEDED", "monthly usage limit exceeded")
 	ErrSubscriptionNilInput        = infraerrors.BadRequest("SUBSCRIPTION_NIL_INPUT", "subscription input cannot be nil")
+	// ErrSubscriptionPlatformConflict: a user may hold one non-deleted subscription per group platform.
+	ErrSubscriptionPlatformConflict = infraerrors.Conflict("SUBSCRIPTION_PLATFORM_CONFLICT", "user already has a subscription on this platform")
 	ErrAdjustWouldExpire           = infraerrors.BadRequest("ADJUST_WOULD_EXPIRE", "adjustment would result in expired subscription (remaining days must be > 0)")
 )
 
@@ -408,7 +410,67 @@ func appendSubscriptionNotes(existingNotes, newNotes string) string {
 }
 
 // createSubscription 创建新订阅（内部方法）
+// CheckPlatformSlot reports ErrSubscriptionPlatformConflict when the user already
+// holds a non-deleted subscription on group's platform in a different group.
+// It takes no lock; use guardPlatformSlot before writing.
+func (s *SubscriptionService) CheckPlatformSlot(ctx context.Context, userID int64, group *Group) error {
+	if group == nil {
+		return ErrGroupNotFound
+	}
+	subs, err := s.userSubRepo.ListByUserAndPlatform(ctx, userID, group.Platform)
+	if err != nil {
+		return fmt.Errorf("list subscriptions on platform: %w", err)
+	}
+	for _, sub := range subs {
+		if sub.GroupID == group.ID {
+			continue
+		}
+		name := ""
+		if sub.Group != nil {
+			name = sub.Group.Name
+		}
+		return ErrSubscriptionPlatformConflict.WithMetadata(map[string]string{
+			"existing_subscription_id": strconv.FormatInt(sub.ID, 10),
+			"existing_group_id":        strconv.FormatInt(sub.GroupID, 10),
+			"existing_group_name":      name,
+			"platform":                 group.Platform,
+		})
+	}
+	return nil
+}
+
+// guardPlatformSlot serializes subscription writes for (user, platform) until the
+// surrounding transaction ends, then checks the slot. Call it inside withSubscriptionUpdateTx.
+func (s *SubscriptionService) guardPlatformSlot(ctx context.Context, userID int64, group *Group) error {
+	if group == nil {
+		return ErrGroupNotFound
+	}
+	if err := s.userSubRepo.LockUserPlatform(ctx, userID, group.Platform); err != nil {
+		return fmt.Errorf("lock subscription platform: %w", err)
+	}
+	return s.CheckPlatformSlot(ctx, userID, group)
+}
+
 func (s *SubscriptionService) createSubscription(ctx context.Context, input *AssignSubscriptionInput) (*UserSubscription, error) {
+	var created *UserSubscription
+	err := s.withSubscriptionUpdateTx(ctx, func(txCtx context.Context) error {
+		group, err := s.groupRepo.GetByID(txCtx, input.GroupID)
+		if err != nil {
+			return fmt.Errorf("group not found: %w", err)
+		}
+		if err := s.guardPlatformSlot(txCtx, input.UserID, group); err != nil {
+			return err
+		}
+		created, err = s.insertSubscription(txCtx, input)
+		return err
+	})
+	if err != nil {
+		return nil, err
+	}
+	return created, nil
+}
+
+func (s *SubscriptionService) insertSubscription(ctx context.Context, input *AssignSubscriptionInput) (*UserSubscription, error) {
 	validityDays := input.ValidityDays
 	if validityDays <= 0 {
 		validityDays = 30
@@ -625,21 +687,30 @@ func (s *SubscriptionService) RestoreSubscription(ctx context.Context, subscript
 		return nil, ErrSubscriptionNotRevoked
 	}
 
-	exists, err := s.userSubRepo.ExistsActiveByUserIDAndGroupID(ctx, sub.UserID, sub.GroupID)
-	if err != nil {
-		return nil, err
-	}
-	if exists {
-		return nil, ErrSubscriptionRestoreConflict
-	}
+	var restored *UserSubscription
+	err = s.withSubscriptionUpdateTx(ctx, func(txCtx context.Context) error {
+		group, err := s.groupRepo.GetByID(txCtx, sub.GroupID)
+		if err != nil {
+			return fmt.Errorf("group not found: %w", err)
+		}
+		if err := s.guardPlatformSlot(txCtx, sub.UserID, group); err != nil {
+			return err
+		}
+		exists, err := s.userSubRepo.ExistsActiveByUserIDAndGroupID(txCtx, sub.UserID, sub.GroupID)
+		if err != nil {
+			return err
+		}
+		if exists {
+			return ErrSubscriptionRestoreConflict
+		}
 
-	restoredStatus := sub.Status
-	now := time.Now()
-	if restoredStatus == SubscriptionStatusActive && !sub.ExpiresAt.After(now) {
-		restoredStatus = SubscriptionStatusExpired
-	}
-
-	restored, err := s.userSubRepo.Restore(ctx, subscriptionID, restoredStatus)
+		restoredStatus := sub.Status
+		if restoredStatus == SubscriptionStatusActive && !sub.ExpiresAt.After(time.Now()) {
+			restoredStatus = SubscriptionStatusExpired
+		}
+		restored, err = s.userSubRepo.Restore(txCtx, subscriptionID, restoredStatus)
+		return err
+	})
 	if err != nil {
 		return nil, err
 	}

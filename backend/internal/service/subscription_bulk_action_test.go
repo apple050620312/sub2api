@@ -107,7 +107,7 @@ func TestBulkSubscriptionAction_PartialSuccessAndDeduplication(t *testing.T) {
 				}
 				repo.subscriptions[id] = sub
 			}
-			svc := NewSubscriptionService(nil, repo, nil, nil, nil)
+			svc := NewSubscriptionService(&subscriptionGroupRepoStub{group: &Group{ID: 1, Platform: PlatformOpenAI, SubscriptionType: SubscriptionTypeSubscription}}, repo, nil, nil, nil)
 			t.Cleanup(svc.Stop)
 
 			result, err := svc.BulkSubscriptionAction(context.Background(), &BulkSubscriptionActionInput{
@@ -181,7 +181,7 @@ func TestBulkSubscriptionAction_CancellationPreservesCompletedResults(t *testing
 		subscriptions: map[int64]*UserSubscription{1: {ID: 1, UserID: 1, GroupID: 10}},
 		afterMutation: cancel,
 	}
-	svc := NewSubscriptionService(nil, repo, nil, nil, nil)
+	svc := NewSubscriptionService(&subscriptionGroupRepoStub{group: &Group{ID: 1, Platform: PlatformOpenAI, SubscriptionType: SubscriptionTypeSubscription}}, repo, nil, nil, nil)
 	t.Cleanup(svc.Stop)
 	result, err := svc.BulkSubscriptionAction(ctx, &BulkSubscriptionActionInput{SubscriptionIDs: []int64{1, 2, 3}, Action: "revoke"})
 	require.NoError(t, err)
@@ -219,7 +219,7 @@ func TestBulkSubscriptionAction_DoesNotExposeInternalErrors(t *testing.T) {
 				bulkActionSubscriptionRepo: &bulkActionSubscriptionRepo{subscriptions: map[int64]*UserSubscription{1: {ID: 1}}},
 				err:                        tc.err,
 			}
-			svc := NewSubscriptionService(nil, repo, nil, nil, nil)
+			svc := NewSubscriptionService(&subscriptionGroupRepoStub{group: &Group{ID: 1, Platform: PlatformOpenAI, SubscriptionType: SubscriptionTypeSubscription}}, repo, nil, nil, nil)
 			t.Cleanup(svc.Stop)
 			result, err := svc.BulkSubscriptionAction(context.Background(), &BulkSubscriptionActionInput{SubscriptionIDs: []int64{1}, Action: "revoke"})
 			require.NoError(t, err)
@@ -227,4 +227,10 @@ func TestBulkSubscriptionAction_DoesNotExposeInternalErrors(t *testing.T) {
 			require.Equal(t, tc.want, result.Results[0].Error)
 		})
 	}
+}
+
+func (*bulkActionSubscriptionRepo) LockUserPlatform(context.Context, int64, string) error { return nil }
+
+func (*bulkActionSubscriptionRepo) ListByUserAndPlatform(context.Context, int64, string) ([]UserSubscription, error) {
+	return nil, nil
 }

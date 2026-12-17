@@ -42,4 +42,11 @@ type UserSubscriptionRepository interface {
 	IncrementUsage(ctx context.Context, id int64, costUSD float64) error
 
 	BatchUpdateExpiredStatus(ctx context.Context) (int64, error)
+
+	// LockUserPlatform takes a transaction-scoped advisory lock for (userID, platform).
+	// ctx must carry an ent transaction.
+	LockUserPlatform(ctx context.Context, userID int64, platform string) error
+	// ListByUserAndPlatform returns the user's non-deleted subscriptions whose group
+	// is on platform, with Group populated.
+	ListByUserAndPlatform(ctx context.Context, userID int64, platform string) ([]UserSubscription, error)
 }

@@ -908,3 +908,9 @@ func TestApiKeyAuthWithSubscriptionGoogle_SubscriptionLimitExceededReturns429(t 
 	require.Equal(t, "RESOURCE_EXHAUSTED", resp.Error.Status)
 	require.Contains(t, resp.Error.Message, "daily usage limit exceeded")
 }
+
+func (fakeGoogleSubscriptionRepo) LockUserPlatform(context.Context, int64, string) error { return nil }
+
+func (fakeGoogleSubscriptionRepo) ListByUserAndPlatform(context.Context, int64, string) ([]service.UserSubscription, error) {
+	return nil, nil
+}

@@ -672,3 +672,15 @@ func strconvFormatInt(v int64) string {
 func infraerrorsReason(err error) string {
 	return infraerrors.Reason(err)
 }
+
+func (subscriptionUserSubRepoStub) LockUserPlatform(context.Context, int64, string) error { return nil }
+
+func (subscriptionUserSubRepoStub) ListByUserAndPlatform(context.Context, int64, string) ([]UserSubscription, error) {
+	return nil, nil
+}
+
+func (userSubRepoNoop) LockUserPlatform(context.Context, int64, string) error { return nil }
+
+func (userSubRepoNoop) ListByUserAndPlatform(context.Context, int64, string) ([]UserSubscription, error) {
+	return nil, nil
+}

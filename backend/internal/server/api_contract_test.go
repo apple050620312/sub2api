@@ -2989,3 +2989,9 @@ var (
 	_ service.UsageLogRepository         = (*stubUsageLogRepo)(nil)
 	_ service.SettingRepository          = (*stubSettingRepo)(nil)
 )
+
+func (stubUserSubscriptionRepo) LockUserPlatform(context.Context, int64, string) error { return nil }
+
+func (stubUserSubscriptionRepo) ListByUserAndPlatform(context.Context, int64, string) ([]service.UserSubscription, error) {
+	return nil, nil
+}

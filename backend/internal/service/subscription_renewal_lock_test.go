@@ -157,3 +157,9 @@ func TestAssignSubscriptionDoesNotReactivateRowSuspendedAfterStaleRead(t *testin
 	require.Equal(t, current.ExpiresAt, sub.ExpiresAt)
 	require.Equal(t, current.Notes, sub.Notes)
 }
+
+func (*lockingRenewalRepo) LockUserPlatform(context.Context, int64, string) error { return nil }
+
+func (*lockingRenewalRepo) ListByUserAndPlatform(context.Context, int64, string) ([]UserSubscription, error) {
+	return nil, nil
+}

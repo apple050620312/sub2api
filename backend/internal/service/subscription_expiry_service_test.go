@@ -235,3 +235,9 @@ func TestSubscriptionExpiryService_SMTPConfigReadErrorSkipsReminderScan(t *testi
 
 	require.Zero(t, repo.listCalls)
 }
+
+func (subscriptionExpiryRepoStub) LockUserPlatform(context.Context, int64, string) error { return nil }
+
+func (subscriptionExpiryRepoStub) ListByUserAndPlatform(context.Context, int64, string) ([]UserSubscription, error) {
+	return nil, nil
+}

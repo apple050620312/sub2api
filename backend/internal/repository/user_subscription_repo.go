@@ -2,6 +2,7 @@ package repository
 
 import (
 	"context"
+	"errors"
 	"time"
 
 	dbent "github.com/Wei-Shaw/sub2api/ent"
@@ -689,4 +690,33 @@ func applyUserSubscriptionEntityToService(dst *service.UserSubscription, src *db
 	dst.ID = src.ID
 	dst.CreatedAt = src.CreatedAt
 	dst.UpdatedAt = src.UpdatedAt
+}
+
+// LockUserPlatform holds a transaction-scoped advisory lock for (userID, platform),
+// serializing subscription writes that must keep one subscription per platform.
+func (r *userSubscriptionRepository) LockUserPlatform(ctx context.Context, userID int64, platform string) error {
+	tx := dbent.TxFromContext(ctx)
+	if tx == nil {
+		return errors.New("lock user subscription platform: transaction required")
+	}
+	_, err := tx.Client().ExecContext(ctx,
+		`SELECT pg_advisory_xact_lock(hashtextextended('user_subscription_platform:' || $1::text || ':' || $2::text, 0))`,
+		userID, platform)
+	return err
+}
+
+func (r *userSubscriptionRepository) ListByUserAndPlatform(ctx context.Context, userID int64, platform string) ([]service.UserSubscription, error) {
+	client := clientFromContext(ctx, r.client)
+	subs, err := client.UserSubscription.Query().
+		Where(
+			usersubscription.UserIDEQ(userID),
+			usersubscription.HasGroupWith(group.PlatformEQ(platform)),
+		).
+		WithGroup().
+		Order(dbent.Asc(usersubscription.FieldID)).
+		All(ctx)
+	if err != nil {
+		return nil, err
+	}
+	return userSubscriptionEntitiesToService(subs), nil
 }
