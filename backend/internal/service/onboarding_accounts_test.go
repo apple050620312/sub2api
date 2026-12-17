@@ -268,3 +268,49 @@ func TestOnboardingAccountDetailsExcludeCredentials(t *testing.T) {
 		require.NotContains(t, string(payload), secret)
 	}
 }
+
+func (repo *onboardingTestSubscriptions) GetByID(_ context.Context, id int64) (*UserSubscription, error) {
+	for _, sub := range repo.subs {
+		if sub.ID == id {
+			cp := sub
+			return &cp, nil
+		}
+	}
+	return nil, ErrSubscriptionNotFound
+}
+
+func (repo *onboardingTestSubscriptions) GetByIDForUpdate(ctx context.Context, id int64) (*UserSubscription, error) {
+	return repo.GetByID(ctx, id)
+}
+
+func (repo *onboardingTestSubscriptions) UpdateGroupID(_ context.Context, id, groupID int64) error {
+	for index := range repo.subs {
+		if repo.subs[index].ID == id {
+			repo.subs[index].GroupID = groupID
+		}
+	}
+	repo.writes++
+	return repo.err
+}
+
+func TestOnboardingTierChangeSwitchesManagedSubscription(t *testing.T) {
+	now := time.Now()
+	repo := &onboardingTestSubscriptions{subs: []UserSubscription{
+		{ID: 1, UserID: 7, GroupID: 101, Status: SubscriptionStatusActive, StartsAt: now.Add(-time.Hour), ExpiresAt: now.Add(time.Hour), WeeklyUsageUSD: 7, Notes: onboardingManagedNotes + ":account"},
+	}}
+	groups := onboardingTestGroups()
+	subs := &SubscriptionService{userSubRepo: repo, groupRepo: groups}
+	keys := &switchAPIKeyRepoStub{moved: 1}
+	switcher := NewSubscriptionSwitchService(subs, groups, repo, keys, nil)
+	switcher.audit = func(context.Context, SubscriptionSwitchAudit) error { return nil }
+	svc := (&ServiceCenterService{subscriptions: subs}).WithSubscriptionSwitch(switcher)
+
+	active, err := svc.syncOnboardingSubscriptions(context.Background(), 7, map[int64]OnboardingSubscriptionRule{102: {GroupID: 102, ValidityDays: 30}}, repo.subs, now)
+	require.NoError(t, err)
+	require.Equal(t, map[int64]struct{}{102: {}}, active)
+	require.Len(t, repo.subs, 1, "tier change must not create a second subscription")
+	require.Equal(t, int64(102), repo.subs[0].GroupID)
+	require.Equal(t, SubscriptionStatusActive, repo.subs[0].Status)
+	require.Equal(t, 7.0, repo.subs[0].WeeklyUsageUSD)
+	require.Equal(t, [][3]int64{{7, 101, 102}}, keys.calls)
+}

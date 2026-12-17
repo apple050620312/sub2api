@@ -229,8 +229,39 @@ export async function listByUser(
   return data
 }
 
+export interface SubscriptionPlatformConflict {
+  user_id: number
+  user_email: string
+  platform: string
+  subscriptions: UserSubscription[]
+}
+
+/**
+ * Move a subscription to another group on the same platform. Usage, windows,
+ * expiry and the user's API keys in the old group carry over.
+ */
+export async function switchGroup(
+  id: number,
+  groupId: number,
+  notes = ''
+): Promise<UserSubscription & { moved_api_keys: number }> {
+  const { data } = await apiClient.post<UserSubscription & { moved_api_keys: number }>(
+    `/admin/subscriptions/${id}/switch-group`,
+    { group_id: groupId, notes }
+  )
+  return data
+}
+
+/** Users holding more than one non-deleted subscription on a platform. */
+export async function listPlatformConflicts(): Promise<SubscriptionPlatformConflict[]> {
+  const { data } = await apiClient.get<SubscriptionPlatformConflict[]>('/admin/subscriptions/platform-conflicts')
+  return data
+}
+
 export const subscriptionsAPI = {
   list,
+  switchGroup,
+  listPlatformConflicts,
   getById,
   getProgress,
   assign,

@@ -234,3 +234,9 @@ func (*bulkActionSubscriptionRepo) LockUserPlatform(context.Context, int64, stri
 func (*bulkActionSubscriptionRepo) ListByUserAndPlatform(context.Context, int64, string) ([]UserSubscription, error) {
 	return nil, nil
 }
+
+func (*bulkActionSubscriptionRepo) UpdateGroupID(context.Context, int64, int64) error { return nil }
+
+func (*bulkActionSubscriptionRepo) ListPlatformConflicts(context.Context) ([]SubscriptionPlatformConflict, error) {
+	return nil, nil
+}

@@ -2995,3 +2995,9 @@ func (stubUserSubscriptionRepo) LockUserPlatform(context.Context, int64, string)
 func (stubUserSubscriptionRepo) ListByUserAndPlatform(context.Context, int64, string) ([]service.UserSubscription, error) {
 	return nil, nil
 }
+
+func (stubUserSubscriptionRepo) UpdateGroupID(context.Context, int64, int64) error { return nil }
+
+func (stubUserSubscriptionRepo) ListPlatformConflicts(context.Context) ([]service.SubscriptionPlatformConflict, error) {
+	return nil, nil
+}

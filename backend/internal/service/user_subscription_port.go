@@ -49,4 +49,8 @@ type UserSubscriptionRepository interface {
 	// ListByUserAndPlatform returns the user's non-deleted subscriptions whose group
 	// is on platform, with Group populated.
 	ListByUserAndPlatform(ctx context.Context, userID int64, platform string) ([]UserSubscription, error)
+	// UpdateGroupID moves a subscription to another group, leaving every other field untouched.
+	UpdateGroupID(ctx context.Context, subscriptionID, groupID int64) error
+	// ListPlatformConflicts finds users holding more than one non-deleted subscription on a platform.
+	ListPlatformConflicts(ctx context.Context) ([]SubscriptionPlatformConflict, error)
 }

@@ -106,3 +106,63 @@ func TestUserSubscriptionRepo_ListByUserAndPlatformSkipsDeleted(t *testing.T) {
 	_, err = f.subscription.AssignSubscription(ctx, &service.AssignSubscriptionInput{UserID: f.userID, GroupID: f.groupB, ValidityDays: 30})
 	require.NoError(t, err)
 }
+
+func TestSubscriptionSwitch_TargetHasSoftDeletedRow(t *testing.T) {
+	f := newPlatformFixture(t)
+	ctx := context.Background()
+	client := testEntClient(t)
+
+	old, err := f.subscription.AssignSubscription(ctx, &service.AssignSubscriptionInput{UserID: f.userID, GroupID: f.groupB, ValidityDays: 30})
+	require.NoError(t, err)
+	require.NoError(t, f.subscription.RevokeSubscription(ctx, old.ID))
+	sub, err := f.subscription.AssignSubscription(ctx, &service.AssignSubscriptionInput{UserID: f.userID, GroupID: f.groupA, ValidityDays: 30})
+	require.NoError(t, err)
+
+	key, err := client.APIKey.Create().SetUserID(f.userID).SetGroupID(f.groupA).
+		SetKey(fmt.Sprintf("sk-switch-%d", time.Now().UnixNano())).SetName("switch").SetStatus(service.StatusActive).Save(ctx)
+	require.NoError(t, err)
+	t.Cleanup(func() { _, _ = integrationDB.ExecContext(context.Background(), "DELETE FROM api_keys WHERE id = $1", key.ID) })
+
+	switcher := service.NewSubscriptionSwitchService(f.subscription, NewGroupRepository(client, integrationDB), f.subs, NewAPIKeyRepository(client, integrationDB), nil)
+	result, err := switcher.Switch(ctx, service.SubscriptionSwitchInput{SubscriptionID: sub.ID, TargetGroupID: f.groupB, ActorUserID: 1, Notes: "it"})
+	require.NoError(t, err)
+	require.Equal(t, f.groupB, result.Subscription.GroupID)
+	require.Equal(t, int64(1), result.MovedAPIKeys)
+
+	var keyGroup int64
+	require.NoError(t, integrationDB.QueryRowContext(ctx, "SELECT group_id FROM api_keys WHERE id = $1", key.ID).Scan(&keyGroup))
+	require.Equal(t, f.groupB, keyGroup)
+	var audits int
+	require.NoError(t, integrationDB.QueryRowContext(ctx,
+		"SELECT COUNT(*) FROM audit_logs WHERE action = 'subscription.switch_group' AND extra->>'subscription_id' = $1::text", sub.ID).Scan(&audits))
+	require.Equal(t, 1, audits)
+	t.Cleanup(func() {
+		_, _ = integrationDB.ExecContext(context.Background(), "DELETE FROM audit_logs WHERE action = 'subscription.switch_group' AND extra->>'subscription_id' = $1::text", sub.ID)
+	})
+}
+
+func TestListPlatformConflicts_FindsDuplicates(t *testing.T) {
+	f := newPlatformFixture(t)
+	ctx := context.Background()
+	client := testEntClient(t)
+	now := time.Now()
+	for _, groupID := range []int64{f.groupA, f.groupB} {
+		_, err := client.UserSubscription.Create().SetUserID(f.userID).SetGroupID(groupID).
+			SetStartsAt(now).SetExpiresAt(now.AddDate(0, 0, 30)).SetStatus(service.SubscriptionStatusActive).
+			SetAssignedAt(now).Save(ctx)
+		require.NoError(t, err)
+	}
+
+	conflicts, err := f.subs.ListPlatformConflicts(ctx)
+	require.NoError(t, err)
+	var found *service.SubscriptionPlatformConflict
+	for i := range conflicts {
+		if conflicts[i].UserID == f.userID {
+			found = &conflicts[i]
+		}
+	}
+	require.NotNil(t, found)
+	require.Equal(t, service.PlatformOpenAI, found.Platform)
+	require.Len(t, found.Subscriptions, 2)
+	require.NotEmpty(t, found.UserEmail)
+}

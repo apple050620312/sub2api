@@ -163,3 +163,9 @@ func (*lockingRenewalRepo) LockUserPlatform(context.Context, int64, string) erro
 func (*lockingRenewalRepo) ListByUserAndPlatform(context.Context, int64, string) ([]UserSubscription, error) {
 	return nil, nil
 }
+
+func (*lockingRenewalRepo) UpdateGroupID(context.Context, int64, int64) error { return nil }
+
+func (*lockingRenewalRepo) ListPlatformConflicts(context.Context) ([]SubscriptionPlatformConflict, error) {
+	return nil, nil
+}

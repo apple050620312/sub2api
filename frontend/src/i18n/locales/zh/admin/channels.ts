@@ -739,6 +739,27 @@ export default {
       description: '管理用户订阅和配额限制',
       assignSubscription: '分配订阅',
       adjustSubscription: '调整订阅',
+      switchGroup: {
+        action: '切换分组',
+        title: '切换订阅分组',
+        description: '将订阅切换到同平台的其他分组：',
+        target: '目标分组',
+        selectTarget: '选择同平台的订阅分组',
+        usageVsLimit: '已用额度 / 新分组上限',
+        daily: '日',
+        weekly: '周',
+        monthly: '月',
+        unlimited: '不限',
+        keysHint: '已用额度、时间窗口与到期时间保持不变；该用户绑定在原分组的 API Key 会一并改到新分组。超过新上限时，后续请求会被拦截直到窗口重置。',
+        notes: '备注（可选）',
+        confirm: '确认切换',
+        success: '已切换，搬移 {count} 个 API Key',
+        failed: '切换分组失败'
+      },
+      platformConflicts: {
+        title: '以下用户在同一平台有多个订阅',
+        hint: '新规则下每个用户在每个平台只能有一个订阅。请撤销多余的订阅或切换分组。'
+      },
       revokeSubscription: '撤销订阅',
       restoreSubscription: '恢复订阅',
       allStatus: '全部状态',

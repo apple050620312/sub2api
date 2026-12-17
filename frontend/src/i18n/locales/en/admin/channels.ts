@@ -739,6 +739,27 @@ export default {
       description: 'Manage user subscriptions and quota limits',
       assignSubscription: 'Assign Subscription',
       adjustSubscription: 'Adjust Subscription',
+      switchGroup: {
+        action: 'Switch group',
+        title: 'Switch subscription group',
+        description: 'Move this subscription to another group on the same platform:',
+        target: 'Target group',
+        selectTarget: 'Select a subscription group on the same platform',
+        usageVsLimit: 'Used / new group limit',
+        daily: 'Daily',
+        weekly: 'Weekly',
+        monthly: 'Monthly',
+        unlimited: 'Unlimited',
+        keysHint: 'Usage, windows and expiry carry over. The user\'s API keys in the old group move to the new group. If usage exceeds the new limit, requests are blocked until the window resets.',
+        notes: 'Notes (optional)',
+        confirm: 'Switch',
+        success: 'Switched; moved {count} API key(s)',
+        failed: 'Failed to switch group'
+      },
+      platformConflicts: {
+        title: 'These users hold more than one subscription on a platform',
+        hint: 'Each user may now hold one subscription per platform. Revoke the extra subscriptions or switch groups.'
+      },
       revokeSubscription: 'Revoke Subscription',
       restoreSubscription: 'Restore Subscription',
       allStatus: 'All Status',

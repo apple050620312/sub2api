@@ -914,3 +914,9 @@ func (fakeGoogleSubscriptionRepo) LockUserPlatform(context.Context, int64, strin
 func (fakeGoogleSubscriptionRepo) ListByUserAndPlatform(context.Context, int64, string) ([]service.UserSubscription, error) {
 	return nil, nil
 }
+
+func (fakeGoogleSubscriptionRepo) UpdateGroupID(context.Context, int64, int64) error { return nil }
+
+func (fakeGoogleSubscriptionRepo) ListPlatformConflicts(context.Context) ([]service.SubscriptionPlatformConflict, error) {
+	return nil, nil
+}

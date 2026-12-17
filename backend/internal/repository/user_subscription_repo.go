@@ -13,6 +13,7 @@ import (
 	"github.com/Wei-Shaw/sub2api/ent/usersubscription"
 	"github.com/Wei-Shaw/sub2api/internal/pkg/pagination"
 	"github.com/Wei-Shaw/sub2api/internal/service"
+	"github.com/lib/pq"
 )
 
 type userSubscriptionRepository struct {
@@ -719,4 +720,76 @@ func (r *userSubscriptionRepository) ListByUserAndPlatform(ctx context.Context, 
 		return nil, err
 	}
 	return userSubscriptionEntitiesToService(subs), nil
+}
+
+func (r *userSubscriptionRepository) UpdateGroupID(ctx context.Context, subscriptionID, groupID int64) error {
+	client := clientFromContext(ctx, r.client)
+	_, err := client.UserSubscription.UpdateOneID(subscriptionID).
+		SetGroupID(groupID).
+		Save(ctx)
+	return translatePersistenceError(err, service.ErrSubscriptionNotFound, nil)
+}
+
+func (r *userSubscriptionRepository) ListPlatformConflicts(ctx context.Context) ([]service.SubscriptionPlatformConflict, error) {
+	client := clientFromContext(ctx, r.client)
+	rows, err := client.QueryContext(ctx, `
+		SELECT us.user_id, g.platform, array_agg(us.id ORDER BY us.id)
+		FROM user_subscriptions us
+		JOIN groups g ON g.id = us.group_id
+		WHERE us.deleted_at IS NULL
+		GROUP BY us.user_id, g.platform
+		HAVING COUNT(*) > 1
+		ORDER BY us.user_id, g.platform
+	`)
+	if err != nil {
+		return nil, err
+	}
+	defer func() { _ = rows.Close() }()
+
+	var conflicts []service.SubscriptionPlatformConflict
+	var ids []int64
+	for rows.Next() {
+		var c service.SubscriptionPlatformConflict
+		var subIDs pq.Int64Array
+		if err := rows.Scan(&c.UserID, &c.Platform, &subIDs); err != nil {
+			return nil, err
+		}
+		for _, id := range subIDs {
+			c.Subscriptions = append(c.Subscriptions, service.UserSubscription{ID: id})
+			ids = append(ids, id)
+		}
+		conflicts = append(conflicts, c)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	if len(ids) == 0 {
+		return conflicts, nil
+	}
+
+	subs, err := client.UserSubscription.Query().
+		Where(usersubscription.IDIn(ids...)).
+		WithGroup().
+		WithUser().
+		All(ctx)
+	if err != nil {
+		return nil, err
+	}
+	byID := make(map[int64]*dbent.UserSubscription, len(subs))
+	for _, sub := range subs {
+		byID[sub.ID] = sub
+	}
+	for i := range conflicts {
+		for j, stub := range conflicts[i].Subscriptions {
+			full, ok := byID[stub.ID]
+			if !ok {
+				continue
+			}
+			conflicts[i].Subscriptions[j] = *userSubscriptionEntityToService(full)
+			if full.Edges.User != nil {
+				conflicts[i].UserEmail = full.Edges.User.Email
+			}
+		}
+	}
+	return conflicts, nil
 }

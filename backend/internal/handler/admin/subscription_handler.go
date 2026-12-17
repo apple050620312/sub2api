@@ -2,6 +2,7 @@ package admin
 
 import (
 	"context"
+	"errors"
 	"strconv"
 	"time"
 
@@ -30,6 +31,75 @@ func toResponsePagination(p *pagination.PaginationResult) *response.PaginationRe
 // SubscriptionHandler handles admin subscription management
 type SubscriptionHandler struct {
 	subscriptionService *service.SubscriptionService
+	switchService       subscriptionSwitcher
+}
+
+// subscriptionSwitcher is the admin switch-group capability.
+type subscriptionSwitcher interface {
+	Switch(ctx context.Context, in service.SubscriptionSwitchInput) (*service.SubscriptionSwitchResult, error)
+	ListPlatformConflicts(ctx context.Context) ([]service.SubscriptionPlatformConflict, error)
+}
+
+// WithSwitchService attaches the switch-group service and returns the handler.
+func (h *SubscriptionHandler) WithSwitchService(svc subscriptionSwitcher) *SubscriptionHandler {
+	h.switchService = svc
+	return h
+}
+
+// SwitchGroupRequest moves a subscription to another group on the same platform.
+type SwitchGroupRequest struct {
+	GroupID int64  `json:"group_id" binding:"required,gt=0"`
+	Notes   string `json:"notes"`
+}
+
+// SwitchGroup handles POST /api/v1/admin/subscriptions/:id/switch-group.
+// Usage, windows, expiry and the user's API keys carry over to the new group.
+func (h *SubscriptionHandler) SwitchGroup(c *gin.Context) {
+	subscriptionID, err := strconv.ParseInt(c.Param("id"), 10, 64)
+	if err != nil {
+		response.BadRequest(c, "Invalid subscription ID")
+		return
+	}
+	var req SwitchGroupRequest
+	if err := c.ShouldBindJSON(&req); err != nil {
+		response.BadRequest(c, "Invalid request: "+err.Error())
+		return
+	}
+	if h.switchService == nil {
+		response.ErrorFrom(c, errors.New("subscription switch service unavailable"))
+		return
+	}
+	result, err := h.switchService.Switch(c.Request.Context(), service.SubscriptionSwitchInput{
+		SubscriptionID: subscriptionID,
+		TargetGroupID:  req.GroupID,
+		ActorUserID:    getAdminIDFromContext(c),
+		Notes:          req.Notes,
+	})
+	if err != nil {
+		response.ErrorFrom(c, err)
+		return
+	}
+	response.Success(c, adminSubscriptionResponse(c, struct {
+		*dto.AdminUserSubscription
+		MovedAPIKeys int64 `json:"moved_api_keys"`
+	}{dto.UserSubscriptionFromServiceAdmin(result.Subscription), result.MovedAPIKeys}))
+}
+
+// ListPlatformConflicts handles GET /api/v1/admin/subscriptions/platform-conflicts.
+func (h *SubscriptionHandler) ListPlatformConflicts(c *gin.Context) {
+	if h.switchService == nil {
+		response.ErrorFrom(c, errors.New("subscription switch service unavailable"))
+		return
+	}
+	conflicts, err := h.switchService.ListPlatformConflicts(c.Request.Context())
+	if err != nil {
+		response.ErrorFrom(c, err)
+		return
+	}
+	if conflicts == nil {
+		conflicts = []service.SubscriptionPlatformConflict{}
+	}
+	response.Success(c, conflicts)
 }
 
 // NewSubscriptionHandler creates a new admin subscription handler

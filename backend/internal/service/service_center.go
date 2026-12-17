@@ -159,6 +159,14 @@ type ServiceCenterService struct {
 	encryptor             SecretEncryptor
 	httpClient            *http.Client
 	tokenCacheInvalidator TokenCacheInvalidator
+	switcher              *SubscriptionSwitchService
+}
+
+// WithSubscriptionSwitch lets onboarding tier changes move the managed
+// subscription to the new tier group instead of creating a second one.
+func (s *ServiceCenterService) WithSubscriptionSwitch(switcher *SubscriptionSwitchService) *ServiceCenterService {
+	s.switcher = switcher
+	return s
 }
 
 func NewServiceCenterService(db *dbent.Client, admin AdminService, oauth *OpenAIOAuthService, subscriptions *SubscriptionService, cfg *config.Config, encryptor SecretEncryptor, tokenCacheInvalidator TokenCacheInvalidator) *ServiceCenterService {
@@ -861,11 +869,24 @@ func (s *ServiceCenterService) reconcileSubscriptions(ctx context.Context, userI
 
 func (s *ServiceCenterService) syncOnboardingSubscriptions(ctx context.Context, userID int64, selected map[int64]OnboardingSubscriptionRule, subs []UserSubscription, now time.Time) (map[int64]struct{}, error) {
 	activeGroups := make(map[int64]struct{})
+	changed := make(map[int64]struct{})
+	groups := make(map[int64]*Group, len(selected))
+	for groupID := range selected {
+		group, err := s.subscriptions.groupRepo.GetByID(ctx, groupID)
+		if err != nil {
+			return nil, err
+		}
+		groups[groupID] = group
+	}
+	selected = pickOnePerPlatform(userID, selected, groups, subs)
+	subs, err := s.switchManagedTierSubscriptions(ctx, userID, selected, groups, subs, changed)
+	if err != nil {
+		return nil, err
+	}
 	existing := make(map[int64]UserSubscription, len(subs))
 	for _, sub := range subs {
 		existing[sub.GroupID] = sub
 	}
-	changed := make(map[int64]struct{})
 	for _, sub := range subs {
 		if !strings.HasPrefix(sub.Notes, onboardingManagedNotes+":") {
 			continue
@@ -892,15 +913,6 @@ func (s *ServiceCenterService) syncOnboardingSubscriptions(ctx context.Context, 
 		sub.Status, sub.Notes = status, notes
 		existing[sub.GroupID] = sub
 	}
-	groups := make(map[int64]*Group, len(selected))
-	for groupID := range selected {
-		group, err := s.subscriptions.groupRepo.GetByID(ctx, groupID)
-		if err != nil {
-			return nil, err
-		}
-		groups[groupID] = group
-	}
-	selected = pickOnePerPlatform(userID, selected, groups, subs)
 	for groupID, rule := range selected {
 		sub, exists := existing[groupID]
 		if !exists {
@@ -1107,4 +1119,51 @@ func pickOnePerPlatform(userID int64, selected map[int64]OnboardingSubscriptionR
 		out[groupID] = rule
 	}
 	return out
+}
+
+// switchManagedTierSubscriptions moves an onboarding-managed subscription whose
+// tier group is no longer selected to the newly selected group on the same
+// platform, keeping usage, windows and expiry. It returns the updated list.
+func (s *ServiceCenterService) switchManagedTierSubscriptions(ctx context.Context, userID int64, selected map[int64]OnboardingSubscriptionRule, groups map[int64]*Group, subs []UserSubscription, changed map[int64]struct{}) ([]UserSubscription, error) {
+	if s.switcher == nil {
+		return subs, nil
+	}
+	subs = append([]UserSubscription(nil), subs...)
+	held := make(map[int64]bool, len(subs))
+	for _, sub := range subs {
+		held[sub.GroupID] = true
+	}
+	targets := make([]int64, 0, len(selected))
+	for groupID := range selected {
+		if !held[groupID] {
+			targets = append(targets, groupID)
+		}
+	}
+	sort.Slice(targets, func(i, j int) bool { return targets[i] < targets[j] })
+	for _, target := range targets {
+		for i := range subs {
+			sub := &subs[i]
+			if !strings.HasPrefix(sub.Notes, onboardingManagedNotes+":") {
+				continue
+			}
+			if _, stillSelected := selected[sub.GroupID]; stillSelected {
+				continue
+			}
+			from, err := s.subscriptions.groupRepo.GetByID(ctx, sub.GroupID)
+			if err != nil {
+				return nil, err
+			}
+			if from.Platform != groups[target].Platform {
+				continue
+			}
+			if _, err := s.switcher.Switch(ctx, SubscriptionSwitchInput{SubscriptionID: sub.ID, TargetGroupID: target, Notes: "onboarding tier change"}); err != nil {
+				return nil, fmt.Errorf("switch onboarding tier subscription: %w", err)
+			}
+			changed[sub.GroupID] = struct{}{}
+			changed[target] = struct{}{}
+			sub.GroupID = target
+			break
+		}
+	}
+	return subs, nil
 }

@@ -957,8 +957,9 @@ var ProviderSet = wire.NewSet(
 	NewTencentCaptchaService,
 	NewAliyunCaptchaService,
 	NewSubscriptionService,
+	NewSubscriptionSwitchService,
 	wire.Bind(new(DefaultSubscriptionAssigner), new(*SubscriptionService)),
-	NewServiceCenterService,
+	ProvideServiceCenterService,
 	ProvideConcurrencyService,
 	ProvideUserMessageQueueService,
 	NewUsageRecordWorkerPool,
@@ -1115,4 +1116,9 @@ func ProvideClaudeResetCreditService(accounts AccountRepository, tokens *ClaudeT
 	s := NewClaudeResetCreditService(accounts, tokens, proxies, settings)
 	s.ConfigureRedemption(idem, locks)
 	return s
+}
+
+// ProvideServiceCenterService wires onboarding with the subscription switch used for tier changes.
+func ProvideServiceCenterService(db *dbent.Client, admin AdminService, oauth *OpenAIOAuthService, subscriptions *SubscriptionService, cfg *config.Config, encryptor SecretEncryptor, tokenCacheInvalidator TokenCacheInvalidator, switcher *SubscriptionSwitchService) *ServiceCenterService {
+	return NewServiceCenterService(db, admin, oauth, subscriptions, cfg, encryptor, tokenCacheInvalidator).WithSubscriptionSwitch(switcher)
 }

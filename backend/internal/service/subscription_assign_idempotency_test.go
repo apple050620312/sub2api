@@ -684,3 +684,15 @@ func (userSubRepoNoop) LockUserPlatform(context.Context, int64, string) error { 
 func (userSubRepoNoop) ListByUserAndPlatform(context.Context, int64, string) ([]UserSubscription, error) {
 	return nil, nil
 }
+
+func (subscriptionUserSubRepoStub) UpdateGroupID(context.Context, int64, int64) error { return nil }
+
+func (subscriptionUserSubRepoStub) ListPlatformConflicts(context.Context) ([]SubscriptionPlatformConflict, error) {
+	return nil, nil
+}
+
+func (userSubRepoNoop) UpdateGroupID(context.Context, int64, int64) error { return nil }
+
+func (userSubRepoNoop) ListPlatformConflicts(context.Context) ([]SubscriptionPlatformConflict, error) {
+	return nil, nil
+}
