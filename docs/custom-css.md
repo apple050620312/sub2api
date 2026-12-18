@@ -18,6 +18,25 @@
 
 內建主題的深色與淺色模式都使用一致的圓角；開關保留易於辨識的膠囊形外觀。
 
+內建主題的顏色、圓角與陰影都集中在檔案開頭的 `--design-*` 變數，`:root` 為淺色、`html.dark` 為深色。面板原本的青綠強調色（`primary`）與冷灰色（`gray`、`dark`）utility 都會對應到這些變數，因此整個面板只會出現一種強調色與一組中性色。要調整配色時，建議在主題下方新增一個檔案，只覆寫需要的變數：
+
+```css
+:root { --design-accent: #0f766e; --design-accent-text: #0f766e; --design-accent-soft: #e6f4f2; --design-accent-line: #a7d8d1; }
+html.dark { --design-accent: #5eead4; --design-accent-text: #5eead4; --design-accent-soft: #10201f; --design-accent-line: #2f5f59; }
+```
+
+| 變數 | 用途 |
+| --- | --- |
+| `--design-bg`、`--design-surface`、`--design-raised`、`--design-hover` | 頁面底色、次要底色（表頭、分頁籤）、卡片與輸入框、hover 與選取底色 |
+| `--design-text`、`--design-secondary`、`--design-muted`、`--design-faint` | 主要文字、次要文字、說明文字、停用與最次要的提示 |
+| `--design-line`、`--design-line-strong` | 一般邊框與分隔線、hover 時的邊框 |
+| `--design-accent`、`--design-accent-text`、`--design-accent-soft`、`--design-accent-line`、`--design-action-text` | 主要按鈕與進度條、連結與圖示、選取與強調底色、強調邊框、主要按鈕文字 |
+| `--design-focus` | 鍵盤焦點外框與焦點環 |
+| `--design-danger`、`--design-success`、`--design-warning` | 危險、成功、警告按鈕與輸入錯誤邊框 |
+| `--design-card-radius`、`--design-control-radius`、`--design-shadow` | 卡片與面板圓角、按鈕與輸入框圓角、浮動元素陰影 |
+
+卡片、面板與彈窗統一使用 `--design-card-radius`（`rounded-full` 的膠囊與頭像不受影響）；一般版面元素不帶陰影，只有選單、提示和彈窗這類浮動元素使用 `--design-shadow`。
+
 ## 檔案順序與優先級
 
 樣式檔由列表最上方開始依序載入，越下面越晚載入。當選擇器的權重相同時，後載入的規則會覆蓋先前的規則。CSS 原本的權重規則仍然適用：較精確的選擇器或 `!important` 可能蓋過後載入的規則。
