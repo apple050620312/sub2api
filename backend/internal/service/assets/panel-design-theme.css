@@ -83,6 +83,11 @@ html.dark :where(#app, .modal-content, .select-dropdown-portal) :is([class~='dar
   background-color: var(--design-surface) !important;
 }
 
+/* 淺色模式以 bg-gray-50 表示的內嵌區塊，深色模式即使寫成 dark-800/900 也維持內嵌層級。 */
+html.dark :where(#app, .modal-content, .select-dropdown-portal) .bg-gray-50:is([class~='dark:bg-dark-800'], [class~='dark:bg-dark-900']):not(.input) {
+  background-color: var(--design-surface) !important;
+}
+
 :where(#app, .modal-content, .select-dropdown-portal) :is(.bg-gray-100, .bg-gray-200, .bg-gray-200\/60, .bg-gray-200\/70, .bg-gray-200\/80),
 html.dark :where(#app, .modal-content, .select-dropdown-portal) :is([class~='dark:bg-dark-600'], [class~='dark:bg-dark-700'], [class~='dark:bg-dark-600/70'], [class~='dark:bg-dark-700/60'], [class~='dark:bg-dark-700/70'], [class~='dark:bg-dark-700/95'], [class~='dark:bg-gray-700'], [class~='dark:bg-gray-600']) {
   background-color: var(--design-hover) !important;
@@ -469,10 +474,15 @@ html.dark [role='switch'][aria-checked='true'] > span {
 }
 
 .table-wrapper thead, .table-wrapper th, .table thead, .table th,
-.table-wrapper .sticky-header-cell, .table-wrapper tbody .sticky-col {
+.table-wrapper .sticky-header-cell {
   background: var(--design-surface) !important;
   border-color: var(--design-line) !important;
   color: var(--design-secondary) !important;
+}
+
+/* 表身的固定欄（名稱、操作）與其他儲存格同底色，避免出現直條紋。 */
+.table-wrapper tbody .sticky-col {
+  background: var(--design-raised) !important;
 }
 
 .table-wrapper td, .table td {
