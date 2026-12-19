@@ -134,6 +134,7 @@ func provideCleanup(
 	opencodeGoUsage *service.OpenCodeGoUsageService,
 	auditLog *service.AuditLogService,
 	openAIAutoReset *service.OpenAIQuotaAutoResetService,
+	subscriptionResetSchedules *service.SubscriptionResetScheduleService,
 	promptAudit *securityaudit.PromptService,
 	pluginManager *service.PluginManager,
 ) func() {
@@ -163,6 +164,12 @@ func provideCleanup(
 			{"PluginManager", func() error {
 				if pluginManager != nil {
 					pluginManager.Stop()
+				}
+				return nil
+			}},
+			{"SubscriptionResetScheduleService", func() error {
+				if subscriptionResetSchedules != nil {
+					subscriptionResetSchedules.Stop()
 				}
 				return nil
 			}},

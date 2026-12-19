@@ -32,6 +32,88 @@ func toResponsePagination(p *pagination.PaginationResult) *response.PaginationRe
 type SubscriptionHandler struct {
 	subscriptionService *service.SubscriptionService
 	switchService       subscriptionSwitcher
+	resetScheduler      subscriptionResetScheduler
+}
+
+// subscriptionResetScheduler manages scheduled quota resets for every active subscription.
+type subscriptionResetScheduler interface {
+	Create(ctx context.Context, in service.CreateSubscriptionResetScheduleInput) (*service.SubscriptionResetSchedule, error)
+	List(ctx context.Context) ([]service.SubscriptionResetSchedule, error)
+	Cancel(ctx context.Context, id int64) error
+}
+
+// WithResetScheduler attaches the scheduled-reset service and returns the handler.
+func (h *SubscriptionHandler) WithResetScheduler(svc subscriptionResetScheduler) *SubscriptionHandler {
+	h.resetScheduler = svc
+	return h
+}
+
+// CreateResetScheduleRequest schedules a quota reset for every active subscription.
+type CreateResetScheduleRequest struct {
+	RunAt   time.Time `json:"run_at" binding:"required"`
+	Daily   bool      `json:"daily"`
+	Weekly  bool      `json:"weekly"`
+	Monthly bool      `json:"monthly"`
+}
+
+// ListResetSchedules handles GET /api/v1/admin/subscriptions/reset-schedules.
+func (h *SubscriptionHandler) ListResetSchedules(c *gin.Context) {
+	if h.resetScheduler == nil {
+		response.InternalError(c, "Reset scheduler is not configured")
+		return
+	}
+	items, err := h.resetScheduler.List(c.Request.Context())
+	if err != nil {
+		response.ErrorFrom(c, err)
+		return
+	}
+	response.Success(c, items)
+}
+
+// CreateResetSchedule handles POST /api/v1/admin/subscriptions/reset-schedules.
+func (h *SubscriptionHandler) CreateResetSchedule(c *gin.Context) {
+	if h.resetScheduler == nil {
+		response.InternalError(c, "Reset scheduler is not configured")
+		return
+	}
+	var req CreateResetScheduleRequest
+	if err := c.ShouldBindJSON(&req); err != nil {
+		response.BadRequest(c, "Invalid request: "+err.Error())
+		return
+	}
+	in := service.CreateSubscriptionResetScheduleInput{
+		RunAt:        req.RunAt,
+		ResetDaily:   req.Daily,
+		ResetWeekly:  req.Weekly,
+		ResetMonthly: req.Monthly,
+	}
+	if subject, ok := middleware2.GetAuthSubjectFromContext(c); ok {
+		in.ActorUserID = subject.UserID
+	}
+	schedule, err := h.resetScheduler.Create(c.Request.Context(), in)
+	if err != nil {
+		response.ErrorFrom(c, err)
+		return
+	}
+	response.Success(c, schedule)
+}
+
+// CancelResetSchedule handles POST /api/v1/admin/subscriptions/reset-schedules/:id/cancel.
+func (h *SubscriptionHandler) CancelResetSchedule(c *gin.Context) {
+	if h.resetScheduler == nil {
+		response.InternalError(c, "Reset scheduler is not configured")
+		return
+	}
+	id, err := strconv.ParseInt(c.Param("id"), 10, 64)
+	if err != nil || id <= 0 {
+		response.BadRequest(c, "Invalid schedule ID")
+		return
+	}
+	if err := h.resetScheduler.Cancel(c.Request.Context(), id); err != nil {
+		response.ErrorFrom(c, err)
+		return
+	}
+	response.Success(c, gin.H{"canceled": true})
 }
 
 // subscriptionSwitcher is the admin switch-group capability.

@@ -705,6 +705,32 @@ export default {
 
     // Subscriptions
     subscriptions: {
+      resetSchedule: {
+        button: 'Schedule reset',
+        title: 'Schedule a quota reset for all subscriptions',
+        hint: 'At the chosen time, "Reset quota" runs once for every active, unexpired subscription. Time is in your browser time zone.',
+        runAt: 'Run at',
+        windows: 'Windows to reset',
+        create: 'Create schedule',
+        created: 'Schedule created',
+        canceled: 'Schedule canceled',
+        cancel: 'Cancel schedule',
+        confirmCancel: 'Cancel this schedule?',
+        listTitle: 'Schedules',
+        empty: 'No schedules yet',
+        runAtRequired: 'Choose when to run',
+        windowRequired: 'Select at least one window',
+        affected: '{count} subscriptions reset',
+        failed: '{count} failed',
+        createdBy: 'Created by #{id}',
+        status: {
+          pending: 'Pending',
+          running: 'Running',
+          completed: 'Completed',
+          failed: 'Failed',
+          canceled: 'Canceled'
+        }
+      },
       batchAssign: {
         enable: 'Assign to multiple users',
         hint: 'Search and add up to 100 users to assign the same group and validity period.',

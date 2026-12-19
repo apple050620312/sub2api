@@ -258,8 +258,55 @@ export async function listPlatformConflicts(): Promise<SubscriptionPlatformConfl
   return data
 }
 
+export type SubscriptionResetScheduleStatus = 'pending' | 'running' | 'completed' | 'failed' | 'canceled'
+
+/** A scheduled quota reset that applies to every active subscription. */
+export interface SubscriptionResetSchedule {
+  id: number
+  run_at: string
+  reset_daily: boolean
+  reset_weekly: boolean
+  reset_monthly: boolean
+  status: SubscriptionResetScheduleStatus
+  affected_count: number
+  failed_count: number
+  error_message: string
+  created_by?: number
+  created_by_email: string
+  created_at: string
+  started_at?: string
+  finished_at?: string
+}
+
+export interface CreateSubscriptionResetScheduleRequest {
+  run_at: string
+  daily: boolean
+  weekly: boolean
+  monthly: boolean
+}
+
+export async function listResetSchedules(): Promise<SubscriptionResetSchedule[]> {
+  const { data } = await apiClient.get<SubscriptionResetSchedule[]>('/admin/subscriptions/reset-schedules')
+  return data
+}
+
+export async function createResetSchedule(
+  request: CreateSubscriptionResetScheduleRequest
+): Promise<SubscriptionResetSchedule> {
+  const { data } = await apiClient.post<SubscriptionResetSchedule>('/admin/subscriptions/reset-schedules', request)
+  return data
+}
+
+export async function cancelResetSchedule(id: number): Promise<{ canceled: boolean }> {
+  const { data } = await apiClient.post<{ canceled: boolean }>(`/admin/subscriptions/reset-schedules/${id}/cancel`)
+  return data
+}
+
 export const subscriptionsAPI = {
   list,
+  listResetSchedules,
+  createResetSchedule,
+  cancelResetSchedule,
   switchGroup,
   listPlatformConflicts,
   getById,

@@ -705,6 +705,32 @@ export default {
 
     // Subscriptions Management
     subscriptions: {
+      resetSchedule: {
+        button: '预约重置',
+        title: '预约重置所有订阅额度',
+        hint: '到达指定时间后，对所有有效且未到期的订阅执行一次「重置配额」。时间按浏览器时区填写。',
+        runAt: '执行时间',
+        windows: '重置窗口',
+        create: '建立预约',
+        created: '已建立预约',
+        canceled: '已取消预约',
+        cancel: '取消预约',
+        confirmCancel: '确定取消这个预约？',
+        listTitle: '预约记录',
+        empty: '还没有预约',
+        runAtRequired: '请选择执行时间',
+        windowRequired: '请至少选择一个重置窗口',
+        affected: '已重置 {count} 个订阅',
+        failed: '失败 {count} 个',
+        createdBy: '建立者 #{id}',
+        status: {
+          pending: '待执行',
+          running: '执行中',
+          completed: '已完成',
+          failed: '失败',
+          canceled: '已取消'
+        }
+      },
       batchAssign: {
         enable: '批量分配订阅',
         hint: '搜索并添加多个用户，统一分配所选分组和有效期。每次最多 100 人。',

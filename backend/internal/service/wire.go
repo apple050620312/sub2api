@@ -951,6 +951,7 @@ var ProviderSet = wire.NewSet(
 	NewAliyunCaptchaService,
 	NewSubscriptionService,
 	NewSubscriptionSwitchService,
+	ProvideSubscriptionResetScheduleService,
 	wire.Bind(new(DefaultSubscriptionAssigner), new(*SubscriptionService)),
 	ProvideServiceCenterService,
 	ProvideConcurrencyService,

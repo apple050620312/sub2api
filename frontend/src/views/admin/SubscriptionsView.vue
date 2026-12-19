@@ -159,6 +159,15 @@
             >
               <Icon name="questionCircle" size="md" />
             </button>
+            <button
+              class="btn btn-secondary"
+              data-testid="open-reset-schedule"
+              :title="t('admin.subscriptions.resetSchedule.title')"
+              @click="showResetScheduleDialog = true"
+            >
+              <Icon name="clock" size="md" class="md:mr-2" />
+              <span class="hidden md:inline">{{ t('admin.subscriptions.resetSchedule.button') }}</span>
+            </button>
             <button @click="showAssignModal = true" class="btn btn-primary">
               <Icon name="plus" size="md" class="mr-2" />
               {{ t('admin.subscriptions.assignSubscription') }}
@@ -486,6 +495,8 @@
       @close="bulkAction = null"
       @completed="handleBulkCompleted"
     />
+
+    <SubscriptionResetScheduleDialog :show="showResetScheduleDialog" @close="showResetScheduleDialog = false" />
 
     <!-- Assign Subscription Modal -->
     <BaseDialog
@@ -849,6 +860,7 @@ import type { SimpleUser } from '@/api/admin/usage'
 import type { SubscriptionBulkAction, SubscriptionBulkActionResult, BulkAssignSubscriptionResult } from '@/api/admin/subscriptions'
 import { useTableSelection } from '@/composables/useTableSelection'
 import BulkSubscriptionActionDialog from '@/components/admin/subscription/BulkSubscriptionActionDialog.vue'
+import SubscriptionResetScheduleDialog from '@/components/admin/subscription/SubscriptionResetScheduleDialog.vue'
 import type { Column } from '@/components/common/types'
 import { formatDateTimeToMinute } from '@/utils/format'
 import { getPersistedPageSize } from '@/composables/usePersistedPageSize'
@@ -872,6 +884,7 @@ import {
 import { GROUP_PLATFORM_OPTIONS } from '@/constants/platforms'
 
 const { t } = useI18n()
+const showResetScheduleDialog = ref(false)
 const appStore = useAppStore()
 
 interface GroupOption {
