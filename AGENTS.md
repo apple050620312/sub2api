@@ -41,5 +41,6 @@
 - 專案文件使用中文；`docs/custom-css.md` 是管理員及主題作者的自訂 CSS 操作說明。
 - 任何會改變公開 API、資料表或設定鍵的變更，都要同步更新型別、文件、測試與部署說明。
 - 破壞性資料庫操作必須提供遷移與回復策略；不要直接刪除生產資料。
+- 所有新增的 fork 自訂前端功能只能放在服務中心（`/service-center`）或服務管理（`/admin/service-center`）頁面，不要加到上游原有頁面（例如 `/admin/subscriptions`），以降低與上游同步時的衝突。
 - 服務頁只使用既有 Sub2API 元件；不要新增 `components/service` 專用元件。頁面需要的組合直接使用既有 `DataTable`、`Select`、`Input`、`TextArea`、`Toggle`、`BaseDialog`、`ConfirmDialog`、`Pagination`、`StatusBadge`、`UsageProgressBar` 等元件。
 - 重構時先比對既有功能與測試，將仍需要的行為及測試遷移到新頁面；不得因更換元件而直接刪除仍有效的功能或測試。
