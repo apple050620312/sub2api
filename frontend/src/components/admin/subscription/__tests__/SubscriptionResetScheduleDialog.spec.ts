@@ -1,12 +1,14 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { flushPromises, mount } from '@vue/test-utils'
-import type { SubscriptionResetSchedule } from '@/api/admin/subscriptions'
+import type { CodexResetWatchOverview, SubscriptionResetSchedule } from '@/api/admin/subscriptions'
 import SubscriptionResetScheduleDialog from '../SubscriptionResetScheduleDialog.vue'
 
 const api = vi.hoisted(() => ({
   listResetSchedules: vi.fn(),
   createResetSchedule: vi.fn(),
-  cancelResetSchedule: vi.fn()
+  cancelResetSchedule: vi.fn(),
+  getResetWatch: vi.fn(),
+  updateResetWatch: vi.fn()
 }))
 const toast = vi.hoisted(() => ({ showSuccess: vi.fn(), showError: vi.fn() }))
 vi.mock('@/api/admin', () => ({ adminAPI: { subscriptions: api } }))
@@ -35,6 +37,36 @@ function schedule(overrides: Partial<SubscriptionResetSchedule> = {}): Subscript
   }
 }
 
+function watchOverview(overrides: Partial<CodexResetWatchOverview['config']> = {}): CodexResetWatchOverview {
+  return {
+    config: {
+      enabled: false,
+      channel: 'willcodexreset',
+      delay_minutes: 15,
+      reset_daily: true,
+      reset_weekly: true,
+      reset_monthly: true,
+      ...overrides
+    },
+    state: {
+      channel: 'willcodexreset',
+      last_post_id: 372,
+      last_checked_at: '2026-12-20T00:00:00Z',
+      last_error: '',
+      recent: [
+        {
+          post_id: 372,
+          posted_at: '2026-12-19T23:09:35Z',
+          title: 'Direct usage reset confirmed',
+          kind: 'direct_reset',
+          outcome: 'scheduled',
+          schedule_id: 9
+        }
+      ]
+    }
+  }
+}
+
 function mountDialog() {
   return mount(SubscriptionResetScheduleDialog, {
     props: { show: true },
@@ -57,6 +89,8 @@ beforeEach(() => {
   api.listResetSchedules.mockResolvedValue([])
   api.createResetSchedule.mockResolvedValue(schedule())
   api.cancelResetSchedule.mockResolvedValue({ canceled: true })
+  api.getResetWatch.mockResolvedValue(watchOverview())
+  api.updateResetWatch.mockImplementation(async (config) => ({ ...watchOverview(), config }))
 })
 
 describe('SubscriptionResetScheduleDialog', () => {
@@ -107,5 +141,46 @@ describe('SubscriptionResetScheduleDialog', () => {
     await wrapper.get('[data-testid="confirm-yes"]').trigger('click')
     await flushPromises()
     expect(api.cancelResetSchedule).toHaveBeenCalledWith(7)
+  })
+
+  it('shows the Telegram watch state and recent posts', async () => {
+    const wrapper = mountDialog()
+    await flushPromises()
+
+    expect(api.getResetWatch).toHaveBeenCalledTimes(1)
+    const recent = wrapper.get('[data-testid="reset-watch-post-372"]')
+    expect(recent.text()).toContain('Direct usage reset confirmed')
+    expect(recent.text()).toContain('admin.subscriptions.resetWatch.outcome.scheduled')
+  })
+
+  it('saves the watch config', async () => {
+    const wrapper = mountDialog()
+    await flushPromises()
+
+    await wrapper.get('[data-testid="reset-watch-enabled"]').trigger('click')
+    await wrapper.get('[data-testid="reset-watch-delay"]').setValue('30')
+    await wrapper.get('[data-testid="reset-watch-monthly"]').setValue(false)
+    await wrapper.get('[data-testid="reset-watch-save"]').trigger('click')
+    await flushPromises()
+
+    expect(api.updateResetWatch).toHaveBeenCalledWith({
+      enabled: true,
+      channel: 'willcodexreset',
+      delay_minutes: 30,
+      reset_daily: true,
+      reset_weekly: true,
+      reset_monthly: false
+    })
+    expect(toast.showSuccess).toHaveBeenCalledWith('admin.subscriptions.resetWatch.saved')
+  })
+
+  it('marks schedules booked by the watcher', async () => {
+    api.listResetSchedules.mockResolvedValue([
+      schedule({ id: 9, source: 'telegram:willcodexreset:372', created_by_email: 'telegram @willcodexreset #372' })
+    ])
+    const wrapper = mountDialog()
+    await flushPromises()
+
+    expect(wrapper.get('[data-testid="reset-schedule-row-9"]').text()).toContain('telegram @willcodexreset #372')
   })
 })

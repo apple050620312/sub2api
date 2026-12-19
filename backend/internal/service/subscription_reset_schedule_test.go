@@ -29,6 +29,15 @@ func (r *fakeResetScheduleRepo) Create(_ context.Context, s *SubscriptionResetSc
 	return nil
 }
 
+func (r *fakeResetScheduleRepo) CreateIfAbsent(ctx context.Context, s *SubscriptionResetSchedule) (bool, error) {
+	for _, existing := range r.schedules {
+		if existing.Source != "" && existing.Source == s.Source {
+			return false, nil
+		}
+	}
+	return true, r.Create(ctx, s)
+}
+
 func (r *fakeResetScheduleRepo) List(context.Context, int) ([]SubscriptionResetSchedule, error) {
 	out := []SubscriptionResetSchedule{}
 	for _, s := range r.schedules {

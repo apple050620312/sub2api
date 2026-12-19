@@ -135,6 +135,7 @@ func provideCleanup(
 	auditLog *service.AuditLogService,
 	openAIAutoReset *service.OpenAIQuotaAutoResetService,
 	subscriptionResetSchedules *service.SubscriptionResetScheduleService,
+	codexResetWatch *service.CodexResetWatchService,
 	promptAudit *securityaudit.PromptService,
 	pluginManager *service.PluginManager,
 ) func() {
@@ -164,6 +165,12 @@ func provideCleanup(
 			{"PluginManager", func() error {
 				if pluginManager != nil {
 					pluginManager.Stop()
+				}
+				return nil
+			}},
+			{"CodexResetWatchService", func() error {
+				if codexResetWatch != nil {
+					codexResetWatch.Stop()
 				}
 				return nil
 			}},

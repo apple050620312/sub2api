@@ -19,7 +19,7 @@ func NewSubscriptionResetScheduleRepository(db *sql.DB) service.SubscriptionRese
 }
 
 const subscriptionResetScheduleColumns = `id, run_at, reset_daily, reset_weekly, reset_monthly, status,
-	affected_count, failed_count, error_message, created_by, created_by_email, created_at, started_at, finished_at`
+	affected_count, failed_count, error_message, created_by, created_by_email, created_at, started_at, finished_at, source`
 
 func scanSubscriptionResetSchedule(row rowScanner) (*service.SubscriptionResetSchedule, error) {
 	var (
@@ -29,7 +29,7 @@ func scanSubscriptionResetSchedule(row rowScanner) (*service.SubscriptionResetSc
 		finishedAt sql.NullTime
 	)
 	if err := row.Scan(&s.ID, &s.RunAt, &s.ResetDaily, &s.ResetWeekly, &s.ResetMonthly, &s.Status,
-		&s.AffectedCount, &s.FailedCount, &s.ErrorMessage, &createdBy, &s.CreatedByEmail, &s.CreatedAt, &startedAt, &finishedAt); err != nil {
+		&s.AffectedCount, &s.FailedCount, &s.ErrorMessage, &createdBy, &s.CreatedByEmail, &s.CreatedAt, &startedAt, &finishedAt, &s.Source); err != nil {
 		return nil, err
 	}
 	if createdBy.Valid {
@@ -59,6 +59,27 @@ func (r *subscriptionResetScheduleRepository) Create(ctx context.Context, schedu
 	}
 	*schedule = *created
 	return nil
+}
+
+func (r *subscriptionResetScheduleRepository) CreateIfAbsent(ctx context.Context, schedule *service.SubscriptionResetSchedule) (bool, error) {
+	if schedule.Source == "" {
+		return false, errors.New("subscription reset schedule source is required")
+	}
+	row := r.db.QueryRowContext(ctx, `INSERT INTO subscription_reset_schedules
+		(run_at, reset_daily, reset_weekly, reset_monthly, status, created_by, created_by_email, source)
+		VALUES ($1, $2, $3, $4, $5, $6, $7, $8)
+		ON CONFLICT (source) WHERE source <> '' DO NOTHING
+		RETURNING `+subscriptionResetScheduleColumns,
+		schedule.RunAt, schedule.ResetDaily, schedule.ResetWeekly, schedule.ResetMonthly, schedule.Status, schedule.CreatedBy, schedule.CreatedByEmail, schedule.Source)
+	created, err := scanSubscriptionResetSchedule(row)
+	if errors.Is(err, sql.ErrNoRows) {
+		return false, nil
+	}
+	if err != nil {
+		return false, err
+	}
+	*schedule = *created
+	return true, nil
 }
 
 func (r *subscriptionResetScheduleRepository) List(ctx context.Context, limit int) ([]service.SubscriptionResetSchedule, error) {

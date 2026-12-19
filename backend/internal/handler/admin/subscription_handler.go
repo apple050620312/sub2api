@@ -33,6 +33,52 @@ type SubscriptionHandler struct {
 	subscriptionService *service.SubscriptionService
 	switchService       subscriptionSwitcher
 	resetScheduler      subscriptionResetScheduler
+	resetWatch          codexResetWatcher
+}
+
+// codexResetWatcher manages the Telegram watcher that books a reset when Codex confirms one.
+type codexResetWatcher interface {
+	GetOverview(ctx context.Context) (*service.CodexResetWatchOverview, error)
+	UpdateConfig(ctx context.Context, cfg service.CodexResetWatchConfig) (*service.CodexResetWatchOverview, error)
+}
+
+// WithResetWatch attaches the Codex reset watcher and returns the handler.
+func (h *SubscriptionHandler) WithResetWatch(svc codexResetWatcher) *SubscriptionHandler {
+	h.resetWatch = svc
+	return h
+}
+
+// GetResetWatch handles GET /api/v1/admin/subscriptions/reset-watch.
+func (h *SubscriptionHandler) GetResetWatch(c *gin.Context) {
+	if h.resetWatch == nil {
+		response.InternalError(c, "Reset watch is not configured")
+		return
+	}
+	overview, err := h.resetWatch.GetOverview(c.Request.Context())
+	if err != nil {
+		response.ErrorFrom(c, err)
+		return
+	}
+	response.Success(c, overview)
+}
+
+// UpdateResetWatch handles PUT /api/v1/admin/subscriptions/reset-watch.
+func (h *SubscriptionHandler) UpdateResetWatch(c *gin.Context) {
+	if h.resetWatch == nil {
+		response.InternalError(c, "Reset watch is not configured")
+		return
+	}
+	var req service.CodexResetWatchConfig
+	if err := c.ShouldBindJSON(&req); err != nil {
+		response.BadRequest(c, "Invalid request: "+err.Error())
+		return
+	}
+	overview, err := h.resetWatch.UpdateConfig(c.Request.Context(), req)
+	if err != nil {
+		response.ErrorFrom(c, err)
+		return
+	}
+	response.Success(c, overview)
 }
 
 // subscriptionResetScheduler manages scheduled quota resets for every active subscription.

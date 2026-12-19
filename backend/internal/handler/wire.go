@@ -310,6 +310,6 @@ var ProviderSet = wire.NewSet(
 )
 
 // ProvideAdminSubscriptionHandler builds the admin subscription handler with switch-group support.
-func ProvideAdminSubscriptionHandler(subscriptionService *service.SubscriptionService, switchService *service.SubscriptionSwitchService, resetScheduler *service.SubscriptionResetScheduleService) *admin.SubscriptionHandler {
-	return admin.NewSubscriptionHandler(subscriptionService).WithSwitchService(switchService).WithResetScheduler(resetScheduler)
+func ProvideAdminSubscriptionHandler(subscriptionService *service.SubscriptionService, switchService *service.SubscriptionSwitchService, resetScheduler *service.SubscriptionResetScheduleService, resetWatch *service.CodexResetWatchService) *admin.SubscriptionHandler {
+	return admin.NewSubscriptionHandler(subscriptionService).WithSwitchService(switchService).WithResetScheduler(resetScheduler).WithResetWatch(resetWatch)
 }

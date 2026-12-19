@@ -719,6 +719,8 @@ func registerSubscriptionRoutes(admin *gin.RouterGroup, h *handler.Handlers) {
 		subscriptions.GET("/reset-schedules", h.Admin.Subscription.ListResetSchedules)
 		subscriptions.POST("/reset-schedules", h.Admin.Subscription.CreateResetSchedule)
 		subscriptions.POST("/reset-schedules/:id/cancel", h.Admin.Subscription.CancelResetSchedule)
+		subscriptions.GET("/reset-watch", h.Admin.Subscription.GetResetWatch)
+		subscriptions.PUT("/reset-watch", h.Admin.Subscription.UpdateResetWatch)
 		subscriptions.GET("/:id", h.Admin.Subscription.GetByID)
 		subscriptions.GET("/:id/progress", h.Admin.Subscription.GetProgress)
 		subscriptions.POST("/assign", h.Admin.Subscription.Assign)

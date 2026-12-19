@@ -273,6 +273,8 @@ export interface SubscriptionResetSchedule {
   error_message: string
   created_by?: number
   created_by_email: string
+  /** Set when an automatic trigger (e.g. the Telegram reset watch) booked the schedule. */
+  source?: string
   created_at: string
   started_at?: string
   finished_at?: string
@@ -302,11 +304,57 @@ export async function cancelResetSchedule(id: number): Promise<{ canceled: boole
   return data
 }
 
+export interface CodexResetWatchConfig {
+  enabled: boolean
+  channel: string
+  delay_minutes: number
+  reset_daily: boolean
+  reset_weekly: boolean
+  reset_monthly: boolean
+}
+
+export type CodexResetWatchKind = 'direct_reset' | 'banked_reset' | 'forecast' | 'other'
+export type CodexResetWatchOutcome = 'scheduled' | 'merged' | 'stale' | 'ignored' | 'duplicate'
+
+export interface CodexResetWatchMessage {
+  post_id: number
+  posted_at: string
+  title: string
+  kind: CodexResetWatchKind
+  outcome: CodexResetWatchOutcome
+  schedule_id?: number
+}
+
+export interface CodexResetWatchOverview {
+  config: CodexResetWatchConfig
+  state: {
+    channel: string
+    last_post_id: number
+    last_checked_at?: string
+    last_error: string
+    last_triggered_at?: string
+    recent: CodexResetWatchMessage[]
+  }
+}
+
+/** Telegram watcher that books a reset for every subscription when Codex confirms a reset. */
+export async function getResetWatch(): Promise<CodexResetWatchOverview> {
+  const { data } = await apiClient.get<CodexResetWatchOverview>('/admin/subscriptions/reset-watch')
+  return data
+}
+
+export async function updateResetWatch(config: CodexResetWatchConfig): Promise<CodexResetWatchOverview> {
+  const { data } = await apiClient.put<CodexResetWatchOverview>('/admin/subscriptions/reset-watch', config)
+  return data
+}
+
 export const subscriptionsAPI = {
   list,
   listResetSchedules,
   createResetSchedule,
   cancelResetSchedule,
+  getResetWatch,
+  updateResetWatch,
   switchGroup,
   listPlatformConflicts,
   getById,

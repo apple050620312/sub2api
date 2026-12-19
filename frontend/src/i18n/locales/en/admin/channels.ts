@@ -705,6 +705,26 @@ export default {
 
     // Subscriptions
     subscriptions: {
+      resetWatch: {
+        title: 'Codex reset auto-sync',
+        hint: 'Reads a public Telegram channel. When it confirms a direct Codex usage reset, a delayed scheduled reset is added below and can be canceled before it runs. Banked resets and forecasts never trigger.',
+        enabled: 'Enable auto-sync',
+        channel: 'Telegram channel',
+        delay: 'Delay (minutes)',
+        save: 'Save settings',
+        saved: 'Auto-sync settings saved',
+        lastChecked: 'Last checked {time}, read up to #{id}',
+        neverChecked: 'Not checked yet',
+        untitled: '(no title)',
+        autoSource: 'Automatic',
+        outcome: {
+          scheduled: 'Scheduled',
+          merged: 'Merged',
+          stale: 'Too old',
+          ignored: 'Ignored',
+          duplicate: 'Already booked'
+        }
+      },
       resetSchedule: {
         button: 'Schedule reset',
         title: 'Schedule a quota reset for all subscriptions',

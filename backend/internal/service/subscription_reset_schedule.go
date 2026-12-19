@@ -37,26 +37,32 @@ var (
 
 // SubscriptionResetSchedule is an admin-scheduled quota reset for every active subscription.
 type SubscriptionResetSchedule struct {
-	ID             int64      `json:"id"`
-	RunAt          time.Time  `json:"run_at"`
-	ResetDaily     bool       `json:"reset_daily"`
-	ResetWeekly    bool       `json:"reset_weekly"`
-	ResetMonthly   bool       `json:"reset_monthly"`
-	Status         string     `json:"status"`
-	AffectedCount  int        `json:"affected_count"`
-	FailedCount    int        `json:"failed_count"`
-	ErrorMessage   string     `json:"error_message"`
-	CreatedBy      *int64     `json:"created_by,omitempty"`
-	CreatedByEmail string     `json:"created_by_email"`
-	CreatedAt      time.Time  `json:"created_at"`
-	StartedAt      *time.Time `json:"started_at,omitempty"`
-	FinishedAt     *time.Time `json:"finished_at,omitempty"`
+	ID             int64     `json:"id"`
+	RunAt          time.Time `json:"run_at"`
+	ResetDaily     bool      `json:"reset_daily"`
+	ResetWeekly    bool      `json:"reset_weekly"`
+	ResetMonthly   bool      `json:"reset_monthly"`
+	Status         string    `json:"status"`
+	AffectedCount  int       `json:"affected_count"`
+	FailedCount    int       `json:"failed_count"`
+	ErrorMessage   string    `json:"error_message"`
+	CreatedBy      *int64    `json:"created_by,omitempty"`
+	CreatedByEmail string    `json:"created_by_email"`
+	// Source identifies an automatic trigger (for example "telegram:willcodexreset:371");
+	// empty for schedules an admin created by hand. Non-empty sources are unique.
+	Source     string     `json:"source"`
+	CreatedAt  time.Time  `json:"created_at"`
+	StartedAt  *time.Time `json:"started_at,omitempty"`
+	FinishedAt *time.Time `json:"finished_at,omitempty"`
 }
 
 // SubscriptionResetScheduleRepository persists schedules. ClaimDue must be safe to
 // call from several instances at once: each due schedule is returned to one caller only.
 type SubscriptionResetScheduleRepository interface {
 	Create(ctx context.Context, schedule *SubscriptionResetSchedule) error
+	// CreateIfAbsent inserts a schedule with a non-empty Source unless one with the
+	// same Source already exists; it reports whether a row was inserted.
+	CreateIfAbsent(ctx context.Context, schedule *SubscriptionResetSchedule) (bool, error)
 	List(ctx context.Context, limit int) ([]SubscriptionResetSchedule, error)
 	// Cancel marks a pending schedule canceled; it reports whether a row changed.
 	Cancel(ctx context.Context, id int64) (bool, error)
@@ -110,6 +116,38 @@ func ProvideSubscriptionResetScheduleService(repo SubscriptionResetScheduleRepos
 }
 
 func (s *SubscriptionResetScheduleService) Create(ctx context.Context, in CreateSubscriptionResetScheduleInput) (*SubscriptionResetSchedule, error) {
+	schedule, err := s.newSchedule(in)
+	if err != nil {
+		return nil, err
+	}
+	if err := s.repo.Create(ctx, schedule); err != nil {
+		return nil, err
+	}
+	return schedule, nil
+}
+
+// CreateFromSource creates a schedule for an automatic trigger. A second call with the
+// same source creates nothing and reports created=false.
+func (s *SubscriptionResetScheduleService) CreateFromSource(ctx context.Context, source string, in CreateSubscriptionResetScheduleInput) (*SubscriptionResetSchedule, bool, error) {
+	if strings.TrimSpace(source) == "" {
+		return nil, false, fmt.Errorf("subscription reset schedule source is required")
+	}
+	schedule, err := s.newSchedule(in)
+	if err != nil {
+		return nil, false, err
+	}
+	schedule.Source = source
+	created, err := s.repo.CreateIfAbsent(ctx, schedule)
+	if err != nil {
+		return nil, false, err
+	}
+	if !created {
+		return nil, false, nil
+	}
+	return schedule, true, nil
+}
+
+func (s *SubscriptionResetScheduleService) newSchedule(in CreateSubscriptionResetScheduleInput) (*SubscriptionResetSchedule, error) {
 	if !in.ResetDaily && !in.ResetWeekly && !in.ResetMonthly {
 		return nil, ErrSubscriptionResetScheduleWindow
 	}
@@ -129,9 +167,6 @@ func (s *SubscriptionResetScheduleService) Create(ctx context.Context, in Create
 	if in.ActorUserID > 0 {
 		actor := in.ActorUserID
 		schedule.CreatedBy = &actor
-	}
-	if err := s.repo.Create(ctx, schedule); err != nil {
-		return nil, err
 	}
 	return schedule, nil
 }

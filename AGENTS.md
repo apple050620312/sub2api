@@ -5,11 +5,11 @@
 - `main` 已同步原上游 `Wei-Shaw/sub2api` 的 `v0.2.30`，同步提交為 `439398e`。
 - 同步前的版本保存在 `backup-pre-v0.2.30-20261218`，並已推送到 fork。
 - fork 的服務中心功能集中在 `/service-center` 與 `/admin/service-center`；管理員服務管理頁包含 5 小時用量、帳號／Discord／引導配置、訂閱管理與外觀設定。
-- 重置監測功能已從產品介面與啟動流程移除。歷史資料表與舊服務檔案仍保留作為資料相容紀錄，禁止重新接回產品路由或自動啟動。
+- 舊的 Discord 重置監測已從產品介面與啟動流程移除，歷史資料表與舊服務檔案只作為資料相容紀錄，不要重新接回。使用者已於 2026-12-20 要求以 Telegram 頻道 `@willcodexreset` 重新推出自動重置：新版為 `CodexResetWatchService`，偵測到直接用量重置時建立延遲執行、可取消的預約重置（見 `docs/subscription-reset-schedules.md`），重置卡與預告不觸發。
 - 管理員自訂 CSS 使用設定鍵 `panel_custom_css`，由 `/api/v1/settings/custom.css` 提供給所有面板訪客；編輯器位於服務管理的「外觀」頁，支援多檔案、各自啟用與排序。
 - 內建 CSS 主題放在 `backend/internal/service/assets/panel-design-theme.css`，根據使用者提供的深色與淺色設計稿製作，中文使用 Noto Sans SC，首次提供時預設停用；升級舊單檔設定時必須保留原樣式。
 - 更新內建主題時只可自動替換內容與已知舊版完全一致的預設檔，保留使用者自行修改或刪除的內容及檔案順序與啟用狀態。
-- 服務中心重構必須保留原有引導、帳號重新授權與詳情、API Key 選擇／建立、CC Switch 匯入、用量排行及分頁；服務管理必須保留 Discord 綁定、帳號分配、訂閱檔位與同平台分組切換。重置監測是使用者明確要求移除的例外。
+- 服務中心重構必須保留原有引導、帳號重新授權與詳情、API Key 選擇／建立、CC Switch 匯入、用量排行及分頁；服務管理必須保留 Discord 綁定、帳號分配、訂閱檔位與同平台分組切換。舊 Discord 重置監測是使用者明確要求移除的例外，已由 Telegram 自動同步取代。
 
 ## 須注意事項
 
