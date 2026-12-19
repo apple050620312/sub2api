@@ -359,6 +359,7 @@ type AccountUsageService struct {
 	agentIdentityTaskMu     sync.Mutex
 	agentIdentityWS         agentIdentityWSConnectionInvalidator
 	opsMonitoring           opsMonitoringStatusReader
+	runtimeBlocker          AccountRuntimeBlocker
 }
 
 // NewAccountUsageService 创建AccountUsageService实例
@@ -817,7 +818,7 @@ func (s *AccountUsageService) getOpenAIUsage(ctx context.Context, account *Accou
 					}
 					if hasOpenAIQuotaObservation(updates) {
 						mergeAccountExtra(account, updates)
-						s.persistOpenAICodexProbeSnapshotContext(ctx, account.ID, updates)
+						s.persistOpenAICodexSnapshotAndRecover(ctx, account, updates, true)
 						applyExtraToUsage(usage, account.Extra, now)
 						usage.Source = "active"
 					}
@@ -1013,7 +1014,10 @@ func (s *AccountUsageService) probeOpenAICodexSnapshot(ctx context.Context, acco
 		return nil, err
 	}
 	if hasOpenAIQuotaObservation(updates) {
-		s.persistOpenAICodexProbeSnapshotContext(ctx, account.ID, updates)
+		// Only an accepted probe proves the account can serve again; a rejected
+		// probe may carry headers that look fine while the upstream still refuses.
+		accepted := resp.StatusCode >= http.StatusOK && resp.StatusCode < http.StatusMultipleChoices
+		s.persistOpenAICodexSnapshotAndRecover(ctx, account, updates, accepted)
 		return updates, nil
 	}
 	return nil, nil
@@ -1024,6 +1028,26 @@ func (s *AccountUsageService) persistOpenAICodexProbeSnapshot(accountID int64, u
 }
 
 func (s *AccountUsageService) persistOpenAICodexProbeSnapshotContext(ctx context.Context, accountID int64, updates map[string]any) {
+	s.persistOpenAICodexSnapshot(ctx, accountID, updates, nil)
+}
+
+// persistOpenAICodexSnapshotAndRecover stores a fresh codex snapshot and, when
+// allowRecovery is set and the snapshot shows both the 5h and 7d windows below
+// 100%, clears a rate limit left over from an earlier 429. Without this an
+// account whose quota came back early (reset credit, upstream reset) keeps
+// showing "rate limited" and stays out of scheduling until the old reset time.
+func (s *AccountUsageService) persistOpenAICodexSnapshotAndRecover(ctx context.Context, account *Account, updates map[string]any, allowRecovery bool) {
+	if account == nil {
+		return
+	}
+	var observed *openAIRateLimitObservation
+	if allowRecovery {
+		observed = observeRecoverableOpenAIRateLimit(account, updates)
+	}
+	s.persistOpenAICodexSnapshot(ctx, account.ID, updates, observed)
+}
+
+func (s *AccountUsageService) persistOpenAICodexSnapshot(ctx context.Context, accountID int64, updates map[string]any, observed *openAIRateLimitObservation) {
 	if s == nil || s.accountRepo == nil || accountID <= 0 {
 		return
 	}
@@ -1037,10 +1061,63 @@ func (s *AccountUsageService) persistOpenAICodexProbeSnapshotContext(ctx context
 		if err := scopedAccountIDAccess(updateCtx, s.accountRepo, accountID, "accounts.usage.read", true); err != nil {
 			return
 		}
-		if err := s.accountRepo.UpdateExtra(updateCtx, accountID, updates); err == nil && adminaccess.RestrictedFromContext(ctx) == nil {
-			notifyOpenAIAutoReset(accountID)
+		if err := s.accountRepo.UpdateExtra(updateCtx, accountID, updates); err != nil || adminaccess.RestrictedFromContext(ctx) != nil {
+			return
+		}
+		notifyOpenAIAutoReset(accountID)
+		if observed != nil {
+			var clearBlock func(int64)
+			if s.runtimeBlocker != nil {
+				clearBlock = s.runtimeBlocker.ClearAccountSchedulingBlock
+			}
+			clearStaleOpenAIRateLimit(updateCtx, s.accountRepo, accountID, observed, clearBlock)
 		}
 	}()
+}
+
+type openAIRateLimitObservation struct {
+	limitedAt time.Time
+	resetAt   time.Time
+}
+
+type openAIRateLimitRecoveryRepository interface {
+	ClearOpenAIRateLimitIfObserved(ctx context.Context, id int64, observedLimitedAt, observedResetAt time.Time) (bool, error)
+}
+
+// observeRecoverableOpenAIRateLimit returns the account's current rate limit when
+// the fresh snapshot proves both quota windows still have room.
+func observeRecoverableOpenAIRateLimit(account *Account, updates map[string]any) *openAIRateLimitObservation {
+	if account == nil || account.Platform != PlatformOpenAI || account.IsShadow() ||
+		account.RateLimitedAt == nil || account.RateLimitResetAt == nil || !account.IsRateLimited() {
+		return nil
+	}
+	used5h, ok5h := resolveAccountExtraNumber(updates, "codex_5h_used_percent")
+	used7d, ok7d := resolveAccountExtraNumber(updates, "codex_7d_used_percent")
+	if !ok5h || !ok7d || used5h >= 100 || used7d >= 100 {
+		return nil
+	}
+	return &openAIRateLimitObservation{limitedAt: *account.RateLimitedAt, resetAt: *account.RateLimitResetAt}
+}
+
+// clearStaleOpenAIRateLimit clears the observed rate limit (only if no newer
+// 429 replaced it) and lifts the gateway's in-memory scheduling block.
+func clearStaleOpenAIRateLimit(ctx context.Context, accountRepo AccountRepository, accountID int64, observed *openAIRateLimitObservation, clearBlock func(int64)) {
+	repo, ok := accountRepo.(openAIRateLimitRecoveryRepository)
+	if !ok || observed == nil {
+		return
+	}
+	cleared, err := repo.ClearOpenAIRateLimitIfObserved(ctx, accountID, observed.limitedAt, observed.resetAt)
+	if err != nil {
+		slog.Warn("openai_rate_limit_snapshot_recovery_failed", "account_id", accountID, "error", err)
+		return
+	}
+	if !cleared {
+		return
+	}
+	if clearBlock != nil {
+		clearBlock(accountID)
+	}
+	slog.Info("openai_rate_limit_cleared_by_snapshot", "account_id", accountID, "previous_reset_at", observed.resetAt)
 }
 
 func extractOpenAICodexProbeUpdates(resp *http.Response) (map[string]any, error) {

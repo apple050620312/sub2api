@@ -340,6 +340,7 @@ func (s *OpenAIQuotaAutoResetService) evaluateAccount(ctx context.Context, accou
 	if err := s.persistFreshUsage(ctx, accountID, usage, now); err != nil {
 		return s.failState(ctx, accountID, checking, "USAGE_SNAPSHOT_WRITE_FAILED", err)
 	}
+	s.recoverStaleRateLimit(ctx, account, usage, now)
 	if usage.RateLimitResetCredits == nil {
 		return s.failState(ctx, accountID, checking, "RESET_CREDIT_DETAILS_UNAVAILABLE", nil)
 	}
@@ -615,6 +616,20 @@ func buildOpenAIAutoResetUsageUpdates(usage *OpenAIQuotaUsage, now time.Time) ma
 	applyWindow(rateLimit.PrimaryWindow, true)
 	applyWindow(rateLimit.SecondaryWindow, false)
 	return buildCodexUsageExtraUpdates(snapshot, now)
+}
+
+// recoverStaleRateLimit lifts a rate limit left from an earlier 429 once the
+// usage API shows both windows below 100% again.
+func (s *OpenAIQuotaAutoResetService) recoverStaleRateLimit(ctx context.Context, account *Account, usage *OpenAIQuotaUsage, now time.Time) {
+	observed := observeRecoverableOpenAIRateLimit(account, buildOpenAIAutoResetUsageUpdates(usage, now))
+	if observed == nil {
+		return
+	}
+	var clearBlock func(int64)
+	if blocker, ok := s.recoverer.(interface{ notifyAccountSchedulingBlockCleared(int64) }); ok {
+		clearBlock = blocker.notifyAccountSchedulingBlockCleared
+	}
+	clearStaleOpenAIRateLimit(ctx, s.accountRepo, account.ID, observed, clearBlock)
 }
 
 func (s *OpenAIQuotaAutoResetService) persistFreshUsage(ctx context.Context, accountID int64, usage *OpenAIQuotaUsage, now time.Time) error {

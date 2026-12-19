@@ -2420,10 +2420,25 @@ func (r *accountRepository) SetRateLimitedIfLater(ctx context.Context, id int64,
 // by a successful request. Matching both timestamps prevents a stale success
 // from erasing a later clear/re-arm generation with an equal or shorter reset.
 func (r *accountRepository) ClearRateLimitIfObserved(ctx context.Context, id int64, observedLimitedAt, observedResetAt time.Time) (bool, error) {
+	return r.clearRateLimitIfObserved(ctx, id, service.PlatformGrok, observedLimitedAt, observedResetAt)
+}
+
+// ClearOpenAIRateLimitIfObserved clears an OpenAI OAuth rate limit only if it is
+// still the one the caller observed, so a newer 429 is never wiped out.
+func (r *accountRepository) ClearOpenAIRateLimitIfObserved(ctx context.Context, id int64, observedLimitedAt, observedResetAt time.Time) (bool, error) {
+	return r.clearRateLimitIfObserved(ctx, id, service.PlatformOpenAI, observedLimitedAt, observedResetAt)
+}
+
+// The OpenAI usage probe discovers this method through an optional interface.
+var _ interface {
+	ClearOpenAIRateLimitIfObserved(ctx context.Context, id int64, observedLimitedAt, observedResetAt time.Time) (bool, error)
+} = (*accountRepository)(nil)
+
+func (r *accountRepository) clearRateLimitIfObserved(ctx context.Context, id int64, platform string, observedLimitedAt, observedResetAt time.Time) (bool, error) {
 	updated, err := r.client.Account.Update().
 		Where(
 			dbaccount.IDEQ(id),
-			dbaccount.PlatformEQ(service.PlatformGrok),
+			dbaccount.PlatformEQ(platform),
 			dbaccount.TypeEQ(service.AccountTypeOAuth),
 			dbaccount.RateLimitedAtEQ(observedLimitedAt),
 			dbaccount.RateLimitResetAtEQ(observedResetAt),
