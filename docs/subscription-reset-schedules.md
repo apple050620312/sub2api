@@ -20,16 +20,21 @@
 
 ## Codex 重置自動同步（Telegram）
 
-「預約重置」對話框上方的「Codex 重置自動同步」會讀取公開 Telegram 頻道（預設 `@willcodexreset`）。頻道確認 Codex 直接用量重置時，系統自動建立一筆延遲執行的預約重置；延遲期間可以在下方列表取消。
+「預約重置」對話框上方的「Codex 重置自動同步」會讀取多個公開 Telegram 頻道。**3 小時內至少有 N 個不同頻道**確認 Codex 直接用量重置時，系統自動建立一筆延遲執行的預約重置；延遲期間可以在下方列表取消。
 
-- 預設關閉。啟用後背景程序每 5 分鐘讀一次，設定項目為頻道、延遲分鐘數（1～720，預設 15）與重置窗口。
-- 讀取方式是 `https://t.me/<頻道>/<編號>?embed=1` 的公開嵌入頁，不需要登入或 Bot Token，User-Agent 為 `sub2api-codex-reset-watch/1.0`。頻道關閉了 `t.me/s/` 預覽，所以逐則往後讀；被刪除的編號會略過，每次最多往後看 30 則。
-- 只有標題為「Direct usage reset confirmed」或「Codex reset confirmed」的貼文會觸發。「Banked reset issued」（重置卡）、「announced an upcoming reset」（預告）、「Reset probability reached」（機率）都只記錄為「忽略」。
-- 超過 12 小時的貼文記為「已過期」，不會觸發；與上一次觸發的貼文相差 2 小時以內的確認訊息記為「已合併」，不會重複預約。
-- 每則貼文用 `source = telegram:<頻道>:<編號>` 建立預約，資料庫唯一索引保證同一則貼文只會預約一次。
-- 讀取失敗時停在失敗的那一則，下次重試，不會跳過；錯誤訊息顯示在對話框中。
-- 預設頻道從第 371 則之後開始讀，不會重放歷史貼文；更換頻道時會從頭讀，舊貼文因超過 12 小時而只會記為「已過期」。
-- 設定存於 `settings` 的 `codex_reset_watch_config`，讀取進度與最近 20 則判斷結果存於 `codex_reset_watch_state`。
+- 預設關閉。預設頻道：`willcodexreset`、`codex_resets`、`aisenteylab`、`codexresetalerts`，至少 2 個頻道確認、延遲 15 分鐘。頻道最多 8 個。
+- 每個頻道每 10 分鐘讀一次，各頻道錯開：4 個頻道時每 2.5 分鐘輪到下一個。
+- 讀取方式不需要登入或 Bot Token，User-Agent 為 `sub2api-codex-reset-watch/1.0`。有開公開預覽的頻道讀 `https://t.me/s/<頻道>`，一次取得最近 20 則，必要時往前翻最多 3 頁；關閉預覽的頻道（例如 `willcodexreset`）改讀 `https://t.me/<頻道>/<編號>?embed=1`，每次往後最多看 30 個編號，略過被刪除的貼文。
+- 判斷規則不使用模型，依各頻道的固定標題：
+  - 直接重置：`Direct usage reset confirmed`、`Codex reset confirmed`、`Codex 额度已重置`。
+  - 重置卡：標題或內文含 `banked`、`重置卡`。`codex_resets` 的重置卡標題也是「Codex reset confirmed」，所以會連內文一起判斷。
+  - 預告：標題含 `announced`、`upcoming`、`expected`、`probability`、`chance`、`possible`、`即将`、`预计`。
+  - 只有直接重置會計入確認；重置卡、預告與其他訊息記為「忽略」。
+- 同一頻道的多則確認只算一次；確認之間相差超過 3 小時不會合併計算。超過 12 小時的貼文記為「已過期」。
+- 觸發後，與該次觸發相差 3 小時內的其他確認記為「已合併」，不會重複預約。預約的 `source` 為最早那則確認的 `telegram:<頻道>:<編號>`，資料庫唯一索引保證不會重複建立；`created_by_email` 列出參與確認的所有頻道與編號。
+- 讀取失敗時保留該頻道的進度，下次輪到時重試，不影響其他頻道；錯誤訊息顯示在對話框中各頻道的狀態列。
+- 預設頻道從 2026-12-19 那次重置的貼文之後開始讀，不會重放歷史；新增的頻道從頭讀，舊貼文因超過 12 小時只會記為「已過期」。
+- 設定存於 `settings` 的 `codex_reset_watch_config`，各頻道讀取進度、等待中的確認與最近 30 則判斷結果存於 `codex_reset_watch_state`。
 
 ## API
 
@@ -39,7 +44,7 @@
 | POST | `/api/v1/admin/subscriptions/reset-schedules` | 建立預約，body：`{"run_at":"2027-01-01T00:00:00Z","daily":true,"weekly":false,"monthly":true}` |
 | POST | `/api/v1/admin/subscriptions/reset-schedules/:id/cancel` | 取消待執行的預約；非待執行回傳 409，不存在回傳 404 |
 | GET | `/api/v1/admin/subscriptions/reset-watch` | 取得自動同步設定（`config`）與讀取狀態（`state`） |
-| PUT | `/api/v1/admin/subscriptions/reset-watch` | 更新設定，body：`{"enabled":true,"channel":"willcodexreset","delay_minutes":15,"reset_daily":true,"reset_weekly":true,"reset_monthly":true}` |
+| PUT | `/api/v1/admin/subscriptions/reset-watch` | 更新設定，body：`{"enabled":true,"channels":["willcodexreset","codex_resets","aisenteylab","codexresetalerts"],"min_confirmations":2,"delay_minutes":15,"reset_daily":true,"reset_weekly":true,"reset_monthly":true}` |
 
 回傳欄位：`id`、`run_at`、`reset_daily`、`reset_weekly`、`reset_monthly`、`status`（`pending`／`running`／`completed`／`failed`／`canceled`）、`affected_count`、`failed_count`、`error_message`、`created_by`、`created_by_email`、`source`（自動建立時才有值）、`created_at`、`started_at`、`finished_at`。
 

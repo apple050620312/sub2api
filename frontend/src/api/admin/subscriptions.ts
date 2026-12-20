@@ -306,7 +306,8 @@ export async function cancelResetSchedule(id: number): Promise<{ canceled: boole
 
 export interface CodexResetWatchConfig {
   enabled: boolean
-  channel: string
+  channels: string[]
+  min_confirmations: number
   delay_minutes: number
   reset_daily: boolean
   reset_weekly: boolean
@@ -314,9 +315,10 @@ export interface CodexResetWatchConfig {
 }
 
 export type CodexResetWatchKind = 'direct_reset' | 'banked_reset' | 'forecast' | 'other'
-export type CodexResetWatchOutcome = 'scheduled' | 'merged' | 'stale' | 'ignored' | 'duplicate'
+export type CodexResetWatchOutcome = 'scheduled' | 'awaiting' | 'merged' | 'stale' | 'ignored' | 'duplicate'
 
 export interface CodexResetWatchMessage {
+  channel: string
   post_id: number
   posted_at: string
   title: string
@@ -325,19 +327,30 @@ export interface CodexResetWatchMessage {
   schedule_id?: number
 }
 
+export interface CodexResetWatchChannelState {
+  last_post_id: number
+  last_checked_at?: string
+  last_error: string
+}
+
+export interface CodexResetWatchConfirmation {
+  channel: string
+  post_id: number
+  posted_at: string
+}
+
 export interface CodexResetWatchOverview {
   config: CodexResetWatchConfig
   state: {
-    channel: string
-    last_post_id: number
-    last_checked_at?: string
-    last_error: string
+    channels: Record<string, CodexResetWatchChannelState>
+    next_index: number
+    pending: CodexResetWatchConfirmation[]
     last_triggered_at?: string
     recent: CodexResetWatchMessage[]
   }
 }
 
-/** Telegram watcher that books a reset for every subscription when Codex confirms a reset. */
+/** Telegram watcher that books a reset for every subscription once enough channels confirm a Codex reset. */
 export async function getResetWatch(): Promise<CodexResetWatchOverview> {
   const { data } = await apiClient.get<CodexResetWatchOverview>('/admin/subscriptions/reset-watch')
   return data

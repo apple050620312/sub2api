@@ -41,7 +41,8 @@ function watchOverview(overrides: Partial<CodexResetWatchOverview['config']> = {
   return {
     config: {
       enabled: false,
-      channel: 'willcodexreset',
+      channels: ['willcodexreset', 'codexresetalerts'],
+      min_confirmations: 2,
       delay_minutes: 15,
       reset_daily: true,
       reset_weekly: true,
@@ -49,18 +50,20 @@ function watchOverview(overrides: Partial<CodexResetWatchOverview['config']> = {
       ...overrides
     },
     state: {
-      channel: 'willcodexreset',
-      last_post_id: 372,
-      last_checked_at: '2026-12-20T00:00:00Z',
-      last_error: '',
+      channels: {
+        willcodexreset: { last_post_id: 372, last_checked_at: '2026-12-20T00:00:00Z', last_error: '' },
+        codexresetalerts: { last_post_id: 124, last_error: 'read telegram channel codexresetalerts: timeout' }
+      },
+      next_index: 0,
+      pending: [{ channel: 'willcodexreset', post_id: 372, posted_at: '2026-12-19T23:09:35Z' }],
       recent: [
         {
+          channel: 'willcodexreset',
           post_id: 372,
           posted_at: '2026-12-19T23:09:35Z',
           title: 'Direct usage reset confirmed',
           kind: 'direct_reset',
-          outcome: 'scheduled',
-          schedule_id: 9
+          outcome: 'awaiting'
         }
       ]
     }
@@ -143,14 +146,17 @@ describe('SubscriptionResetScheduleDialog', () => {
     expect(api.cancelResetSchedule).toHaveBeenCalledWith(7)
   })
 
-  it('shows the Telegram watch state and recent posts', async () => {
+  it('shows each channel, pending confirmations and recent posts', async () => {
     const wrapper = mountDialog()
     await flushPromises()
 
     expect(api.getResetWatch).toHaveBeenCalledTimes(1)
-    const recent = wrapper.get('[data-testid="reset-watch-post-372"]')
+    const recent = wrapper.get('[data-testid="reset-watch-post-willcodexreset-372"]')
     expect(recent.text()).toContain('Direct usage reset confirmed')
-    expect(recent.text()).toContain('admin.subscriptions.resetWatch.outcome.scheduled')
+    expect(recent.text()).toContain('@willcodexreset #372')
+    expect(recent.text()).toContain('admin.subscriptions.resetWatch.outcome.awaiting')
+    expect(wrapper.get('[data-testid="reset-watch-channel-codexresetalerts"]').text()).toContain('timeout')
+    expect(wrapper.get('[data-testid="reset-watch-pending"]').text()).toContain('"required":2')
   })
 
   it('saves the watch config', async () => {
@@ -158,6 +164,8 @@ describe('SubscriptionResetScheduleDialog', () => {
     await flushPromises()
 
     await wrapper.get('[data-testid="reset-watch-enabled"]').trigger('click')
+    await wrapper.get('[data-testid="reset-watch-channels"]').setValue('@willcodexreset, codex_resets aisenteylab')
+    await wrapper.get('[data-testid="reset-watch-quorum"]').setValue('3')
     await wrapper.get('[data-testid="reset-watch-delay"]').setValue('30')
     await wrapper.get('[data-testid="reset-watch-monthly"]').setValue(false)
     await wrapper.get('[data-testid="reset-watch-save"]').trigger('click')
@@ -165,7 +173,8 @@ describe('SubscriptionResetScheduleDialog', () => {
 
     expect(api.updateResetWatch).toHaveBeenCalledWith({
       enabled: true,
-      channel: 'willcodexreset',
+      channels: ['@willcodexreset', 'codex_resets', 'aisenteylab'],
+      min_confirmations: 3,
       delay_minutes: 30,
       reset_daily: true,
       reset_weekly: true,
@@ -176,11 +185,11 @@ describe('SubscriptionResetScheduleDialog', () => {
 
   it('marks schedules booked by the watcher', async () => {
     api.listResetSchedules.mockResolvedValue([
-      schedule({ id: 9, source: 'telegram:willcodexreset:372', created_by_email: 'telegram @willcodexreset #372' })
+      schedule({ id: 9, source: 'telegram:willcodexreset:372', created_by_email: 'telegram @willcodexreset #372, @codexresetalerts #125' })
     ])
     const wrapper = mountDialog()
     await flushPromises()
 
-    expect(wrapper.get('[data-testid="reset-schedule-row-9"]').text()).toContain('telegram @willcodexreset #372')
+    expect(wrapper.get('[data-testid="reset-schedule-row-9"]').text()).toContain('telegram @willcodexreset #372, @codexresetalerts #125')
   })
 })
