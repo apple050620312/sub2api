@@ -432,10 +432,17 @@ func (s *CodexResetWatchService) handlePost(ctx context.Context, cfg CodexResetW
 		return message, nil
 	}
 
+	// Every new confirmation is checked against every kept one, so all kept
+	// confirmations stay pairwise within the window. Channels no longer configured
+	// never count toward the quorum.
+	configured := make(map[string]bool, len(cfg.Channels))
+	for _, c := range cfg.Channels {
+		configured[c] = true
+	}
 	pending := make([]CodexResetWatchConfirmation, 0, len(state.Pending)+1)
 	hasChannel := false
 	for _, c := range state.Pending {
-		if absDuration(postedAt.Sub(c.PostedAt)) >= codexResetWatchEventWindow || now.Sub(c.PostedAt) > codexResetWatchMaxPostAge {
+		if !configured[c.Channel] || absDuration(postedAt.Sub(c.PostedAt)) >= codexResetWatchEventWindow || now.Sub(c.PostedAt) > codexResetWatchMaxPostAge {
 			continue
 		}
 		hasChannel = hasChannel || c.Channel == channel

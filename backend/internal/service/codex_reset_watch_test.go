@@ -388,3 +388,33 @@ func TestCodexResetWatchDefaultConfig(t *testing.T) {
 	require.Equal(t, 15, cfg.DelayMinutes)
 	require.Equal(t, 10*time.Minute/4, codexResetWatchTick(len(cfg.Channels)))
 }
+
+func TestCodexResetWatchIgnoresPendingFromRemovedChannels(t *testing.T) {
+	h := newWatchHarness(t, enabledWatchConfig())
+	h.reader.add("codexresetalerts", 125, h.now.Add(-30*time.Minute), "Codex reset confirmed", "")
+	h.pollAll(t)
+	require.Len(t, h.state(t).Pending, 1)
+
+	cfg := *enabledWatchConfig()
+	cfg.Channels = []string{"willcodexreset", "codex_resets", "aisenteylab"}
+	_, err := h.svc.UpdateConfig(context.Background(), cfg)
+	require.NoError(t, err)
+
+	h.reader.add("aisenteylab", 116, h.now.Add(-time.Minute), "Codex 额度已重置", "")
+	for range cfg.Channels {
+		require.NoError(t, h.svc.RunOnce(context.Background()))
+	}
+	require.Empty(t, h.repo.schedules, "a removed channel must not count toward the quorum")
+}
+
+func TestCodexResetWatchQuorumMustFitInOneWindow(t *testing.T) {
+	cfg := enabledWatchConfig()
+	cfg.MinConfirmations = 3
+	h := newWatchHarness(t, cfg)
+	// Regression guard: the -2h post is within 3h of both others, but the three span 4h.
+	h.reader.add("codexresetalerts", 125, h.now.Add(-4*time.Hour), "Codex reset confirmed", "")
+	h.reader.add("aisenteylab", 116, h.now, "Codex 额度已重置", "")
+	h.reader.add("codex_resets", 91, h.now.Add(-2*time.Hour), "Codex reset confirmed", "")
+	h.pollAll(t)
+	require.Empty(t, h.repo.schedules)
+}
