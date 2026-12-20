@@ -1260,7 +1260,7 @@ func (h *OpenAIGatewayHandler) Responses(c *gin.Context) {
 				upstreamErrorAlreadyCommunicated := openAIForwardErrorAlreadyCommunicated(c, writerSizeBeforeForward, err)
 				wroteFallback := false
 				if !upstreamErrorAlreadyCommunicated {
-					wroteFallback = h.ensureForwardErrorResponse(c, streamStarted)
+					wroteFallback = h.writeForwardErrorResponse(c, streamStarted, err)
 				}
 				fields := []zap.Field{
 					zap.Int64("account_id", account.ID),
@@ -1302,6 +1302,10 @@ func shouldSkipOpenAIAccountFailureReport(c *gin.Context, err error) bool {
 		return false
 	}
 	if service.HasOpsClientBusinessLimited(c) || openaivideo.IsAccountNeutralError(err) || service.IsReasoningEffortPolicyDenied(err) {
+		return true
+	}
+	var rejected *service.OpenAIUpstreamRequestRejectedError
+	if errors.As(err, &rejected) {
 		return true
 	}
 	var fastBlocked *service.OpenAIFastBlockedError
@@ -4578,6 +4582,29 @@ func (h *OpenAIGatewayHandler) ensureOpenAIStreamReadErrorResponse(c *gin.Contex
 	h.handleStreamingAwareErrorWithCode(
 		c, http.StatusBadGateway, "upstream_error", code, message, streamStarted, true,
 	)
+	return true
+}
+
+// writeForwardErrorResponse relays an upstream request rejection (for example
+// oversized audio input) with its real reason and status, and falls back to the
+// generic upstream error for everything else.
+func (h *OpenAIGatewayHandler) writeForwardErrorResponse(c *gin.Context, streamStarted bool, err error) bool {
+	var rejected *service.OpenAIUpstreamRequestRejectedError
+	if !errors.As(err, &rejected) || rejected == nil || c == nil || c.Writer == nil {
+		return h.ensureForwardErrorResponse(c, streamStarted)
+	}
+	if c.Request != nil && errors.Is(c.Request.Context().Err(), context.Canceled) {
+		failoverClientGone(c)
+		return false
+	}
+	if c.Writer.Written() {
+		// The WS forwarder already answered a non-stream request with JSON.
+		if !strings.Contains(c.Writer.Header().Get("Content-Type"), "text/event-stream") {
+			return false
+		}
+		streamStarted = true
+	}
+	h.handleStreamingAwareErrorWithCode(c, rejected.StatusCode, rejected.ErrType, rejected.Code, rejected.Message, streamStarted, false)
 	return true
 }
 

@@ -749,6 +749,9 @@ readLoop:
 					},
 				})
 			}
+			if rejected := newOpenAIUpstreamRequestRejectedError(errCodeRaw, errTypeRaw, errMsg); rejected != nil {
+				return nil, rejected
+			}
 			return nil, fmt.Errorf("openai ws error event: %s", errMsg)
 		}
 
