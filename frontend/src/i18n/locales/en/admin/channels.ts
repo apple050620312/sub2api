@@ -706,7 +706,11 @@ export default {
     // Subscriptions
     subscriptions: {
       resetWatch: {
+        button: 'Codex auto reset',
         title: 'Codex reset auto-sync',
+        statusTitle: 'Read status',
+        noRecent: 'No new posts read yet',
+        scheduleHint: 'Resets it books appear in the "Schedule reset" list, where they can be canceled before they run.',
         hint: 'Reads several public Telegram channels. When enough different channels confirm a direct Codex usage reset within 3 hours, a delayed scheduled reset is added below and can be canceled before it runs. Banked resets and forecasts never trigger. Each channel is read every 10 minutes, staggered.',
         enabled: 'Enable auto-sync',
         channels: 'Telegram channels',

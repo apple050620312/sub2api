@@ -706,7 +706,11 @@ export default {
     // Subscriptions Management
     subscriptions: {
       resetWatch: {
+        button: 'Codex 自动重置',
         title: 'Codex 重置自动同步',
+        statusTitle: '读取状态',
+        noRecent: '还没有读到新消息',
+        scheduleHint: '触发后建立的预约会出现在「预约重置」的预约记录中，执行前可在那里取消。',
         hint: '读取多个公开 Telegram 频道的通知；3 小时内有足够多不同频道确认 Codex 直接用量重置后，自动在下方建立一笔延迟执行的预约重置，执行前可取消。重置卡与预告不会触发。每个频道每 10 分钟读取一次，各频道错开。',
         enabled: '启用自动同步',
         channels: 'Telegram 频道',

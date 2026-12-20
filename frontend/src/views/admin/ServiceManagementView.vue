@@ -141,7 +141,7 @@
         <div class="card overflow-visible">
           <div class="flex flex-wrap items-end justify-between gap-4 border-b border-gray-100 p-6 dark:border-dark-700">
             <div><h2 class="text-lg font-semibold">{{ t('serviceCenter.subscriptions.title') }}</h2><p class="mt-1 text-sm text-gray-500">{{ t('serviceCenter.subscriptions.description') }}</p></div>
-            <div class="flex w-full flex-wrap items-center gap-3 sm:w-auto"><button type="button" class="btn btn-secondary" data-test="open-reset-schedule" @click="showResetScheduleDialog = true">{{ t('admin.subscriptions.resetSchedule.button') }}</button><div class="w-full sm:w-72"><Select v-model="subscriptionUserId" :options="subscriptionUserOptions" remote clearable :loading="userSearching" :placeholder="t('serviceCenter.subscriptions.searchUser')" :aria-label="t('serviceCenter.subscriptions.searchUser')" @search="searchSubscriptionUsers" @update:model-value="changeSubscriptionUser" /></div></div>
+            <div class="flex w-full flex-wrap items-center gap-3 sm:w-auto"><button type="button" class="btn btn-secondary" data-test="open-reset-schedule" @click="showResetScheduleDialog = true">{{ t('admin.subscriptions.resetSchedule.button') }}</button><button type="button" class="btn btn-secondary" data-test="open-reset-watch" @click="showResetWatchDialog = true">{{ t('admin.subscriptions.resetWatch.button') }}</button><div class="w-full sm:w-72"><Select v-model="subscriptionUserId" :options="subscriptionUserOptions" remote clearable :loading="userSearching" :placeholder="t('serviceCenter.subscriptions.searchUser')" :aria-label="t('serviceCenter.subscriptions.searchUser')" @search="searchSubscriptionUsers" @update:model-value="changeSubscriptionUser" /></div></div>
           </div>
           <DataTable :columns="subscriptionColumns" :data="subscriptions" :loading="subscriptionsLoading" row-key="id" :actions-count="1">
             <template #cell-user="{ row }">{{ row.user?.email || `#${row.user_id}` }}</template>
@@ -152,6 +152,7 @@
           <Pagination v-if="subscriptionTotal > 0" :page="subscriptionPage" :page-size="subscriptionPageSize" :total="subscriptionTotal" :show-page-size-selector="false" @update:page="changeSubscriptionPage" />
         </div>
         <SubscriptionResetScheduleDialog :show="showResetScheduleDialog" @close="showResetScheduleDialog = false" />
+        <CodexResetWatchDialog :show="showResetWatchDialog" @close="showResetWatchDialog = false" />
         <BaseDialog :show="!!switchingSubscription" :title="t('admin.subscriptions.switchGroup.title')" width="narrow" @close="closeSwitchGroup">
           <form v-if="switchingSubscription" id="switch-group-form" class="space-y-4" @submit.prevent="submitSwitchGroup">
             <p class="text-sm text-gray-600 dark:text-gray-400">{{ t('admin.subscriptions.switchGroup.description') }} <strong>{{ switchingSubscription.user?.email || `#${switchingSubscription.user_id}` }}</strong></p>
@@ -221,6 +222,7 @@ import DataTable from '@/components/common/DataTable.vue'
 import ConfirmDialog from '@/components/common/ConfirmDialog.vue'
 import BaseDialog from '@/components/common/BaseDialog.vue'
 import SubscriptionResetScheduleDialog from '@/components/admin/subscription/SubscriptionResetScheduleDialog.vue'
+import CodexResetWatchDialog from '@/components/admin/subscription/CodexResetWatchDialog.vue'
 import Input from '@/components/common/Input.vue'
 import Pagination from '@/components/common/Pagination.vue'
 import Select from '@/components/common/Select.vue'
@@ -248,6 +250,7 @@ const setupTabs: Array<{ value: SetupTab; label: string }> = [{ value: 'accounts
 const route = useRoute()
 const availableTabs: Tab[] = ['usage', 'accounts', 'discord', 'onboarding', 'subscriptions', 'appearance']
 const showResetScheduleDialog = ref(false)
+const showResetWatchDialog = ref(false)
 const tab = ref<Tab>(availableTabs.includes(route.query.tab as Tab) ? route.query.tab as Tab : 'usage')
 const isSetupTab = computed(() => setupTabs.some(panel => panel.value === tab.value))
 const managementTiers = Array.from({ length: 5 }, (_, index) => ({ key: String(index + 1), label: index === 4 ? '5 个及以上 Plus 等值' : `${index + 1} 个 Plus 等值`, example: index === 4 ? '5 支 Plus / 1 支 Pro 5x / 1 支 Business Premium' : `${index + 1} 支 Plus 或 Business Standard` }))
