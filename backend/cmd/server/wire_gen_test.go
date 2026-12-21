@@ -104,6 +104,7 @@ func TestProvideCleanup_WithMinimalDependencies_NoPanic(t *testing.T) {
 		nil, // openAIAutoReset
 		nil, // subscriptionResetSchedules
 		nil, // codexResetWatch
+		nil, // dynamic5hPressure
 		nil, // promptAudit
 		nil, // pluginManager
 	)

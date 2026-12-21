@@ -11,7 +11,7 @@ vi.mock('vue-i18n', async () => ({
   useI18n: () => ({ t: (key: string) => key })
 }))
 vi.mock('@/stores/app', () => ({ useAppStore: () => ({ showError: vi.fn() }) }))
-vi.mock('@/api/serviceCenter', () => ({ getDynamic5hPressure: vi.fn().mockResolvedValue({ enabled: false }) }))
+vi.mock('@/api/serviceCenter', () => ({ getDynamic5hPressure: vi.fn().mockResolvedValue({ enabled: false }), getDynamic5hPressureHistory: vi.fn().mockResolvedValue({ start: '', end: '', bucket_seconds: 60, peak_threshold: 1, normal_threshold: 0.9, points: [] }) }))
 
 describe('service center ranking tab', () => {
   it('opens the usage ranking from the service center', async () => {

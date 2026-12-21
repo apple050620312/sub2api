@@ -46,9 +46,12 @@ type Dynamic5hPressureStatus struct {
 	Stale                      bool                   `json:"stale"`
 	CapacityRecoveringNextHour float64                `json:"capacity_recovering_next_hour"`
 	ExcludedAccountCount       int                    `json:"excluded_account_count"`
-	NextResetAt                *time.Time             `json:"next_reset_at,omitempty"`
-	PeakThreshold              float64                `json:"peak_threshold"`
-	NormalThreshold            float64                `json:"normal_threshold"`
+	// BlockedAccountCount 是計入壓力值、但目前暫時無法使用（限流、過載、暫停調度、
+	// 7 天用滿）的帳號數；它們現在沒有可用量，恢復後才加回額度。
+	BlockedAccountCount int        `json:"blocked_account_count"`
+	NextResetAt         *time.Time `json:"next_reset_at,omitempty"`
+	PeakThreshold       float64    `json:"peak_threshold"`
+	NormalThreshold     float64    `json:"normal_threshold"`
 }
 
 type Dynamic5hUserStatus struct {
@@ -196,7 +199,14 @@ type Dynamic5hAdminOverview struct {
 type dynamic5hAccountWindow struct {
 	used    float64
 	resetAt time.Time
+	// blockedUntil 非零且晚於現在時，帳號目前無法使用（限流、過載、暫停調度或
+	// 7 天用滿），到此時間才恢復可用。
+	blockedUntil time.Time
 }
+
+// dynamic5hRestoreEvent 是某個帳號在 afterHours 小時後加回的可用量（以一個
+// 5 小時窗口為 1）。
+type dynamic5hRestoreEvent struct{ afterHours, restored float64 }
 
 // Dynamic5hPressureCache keeps cache technology and key layout outside the
 // service layer. Cache errors always result in fail-open enforcement.
@@ -213,6 +223,8 @@ type Dynamic5hPressureService struct {
 	policyRepo   Dynamic5hPolicyRepository
 	settingsRepo Dynamic5hPressureSettingsRepository
 	quotaRepo    Subscription5hQuotaRepository
+	historyRepo  Dynamic5hPressureHistoryRepository
+	recorder     dynamic5hHistoryRecorder
 	cache        Dynamic5hPressureCache
 	cfg          config.Dynamic5hPressureConfig
 
@@ -257,6 +269,8 @@ func ProvideDynamic5hPressureService(accountRepo AccountRepository, cache Dynami
 		svc.settingsRepo = settingsRepo
 	}
 	svc.quotaRepo, _ = policyRepo.(Subscription5hQuotaRepository)
+	svc.historyRepo, _ = policyRepo.(Dynamic5hPressureHistoryRepository)
+	svc.StartHistoryRecorder()
 	return svc
 }
 
@@ -416,15 +430,23 @@ func (s *Dynamic5hPressureService) Refresh(ctx context.Context) (Dynamic5hPressu
 	windows := make([]dynamic5hAccountWindow, 0, len(accounts))
 	var recoveringNextHour float64
 	var nextResetAt *time.Time
+	blockedCount := 0
 	for i := range accounts {
-		if w, ok := dynamic5hWindowForAccount(&accounts[i], now); ok {
-			windows = append(windows, w)
-			if w.resetAt.Sub(now) <= time.Hour {
-				recoveringNextHour += w.used
+		w, ok := dynamic5hPressureWindowForAccount(&accounts[i], now)
+		if !ok {
+			continue
+		}
+		windows = append(windows, w)
+		if w.blockedUntil.After(now) {
+			blockedCount++
+		}
+		for _, event := range dynamic5hRestoreEventsFor(w, now) {
+			if event.afterHours <= 1 {
+				recoveringNextHour += event.restored
 			}
-			if nextResetAt == nil || w.resetAt.Before(*nextResetAt) {
-				reset := w.resetAt
-				nextResetAt = &reset
+			at := now.Add(time.Duration(event.afterHours * float64(time.Hour)))
+			if nextResetAt == nil || at.Before(*nextResetAt) {
+				nextResetAt = &at
 			}
 		}
 	}
@@ -446,42 +468,37 @@ func (s *Dynamic5hPressureService) Refresh(ctx context.Context) (Dynamic5hPressu
 		BurnRatePerHour: burnPerHour, ProjectedDemand: projected,
 		EvaluatedAt:                now,
 		CapacityRecoveringNextHour: recoveringNextHour, ExcludedAccountCount: len(accounts) - len(windows), NextResetAt: nextResetAt,
-		PeakThreshold: pressureCfg.PeakThreshold, NormalThreshold: pressureCfg.NormalThreshold,
+		BlockedAccountCount: blockedCount,
+		PeakThreshold:       pressureCfg.PeakThreshold, NormalThreshold: pressureCfg.NormalThreshold,
 	}
 	s.storeStatus(ctx, status)
 	return status, nil
 }
 
+// calculateDynamic5hPressure 以未來 5 小時的預估需求除以這段時間真正用得到的
+// 容量。容量 = 現在可用的剩餘量 + 各帳號在預測期間內恢復的額度；帳號重置時加回
+// 的額度等於它目前已用掉的部分（被暫時封鎖的帳號則在解除時加回）。需求只依
+// 目前可用帳號的消耗速度估計。
 func calculateDynamic5hPressure(windows []dynamic5hAccountWindow, now time.Time) (pressure, remaining, burnPerHour, projected float64) {
-	type resetEvent struct{ afterHours, restored float64 }
-	events := make([]resetEvent, 0, len(windows))
+	horizon := dynamic5hWindow.Hours()
+	events := make([]dynamic5hRestoreEvent, 0, len(windows))
 	for _, w := range windows {
 		u := math.Max(0, math.Min(1, w.used))
-		remainingHours := math.Min(dynamic5hWindow.Hours(), w.resetAt.Sub(now).Hours())
+		remainingHours := math.Min(horizon, w.resetAt.Sub(now).Hours())
 		if remainingHours <= 0 {
 			continue
 		}
-		elapsed := math.Max(5.0/60.0, dynamic5hWindow.Hours()-remainingHours)
-		accountBurn := u / elapsed
-		remaining += 1 - u
-		burnPerHour += accountBurn
-		events = append(events, resetEvent{afterHours: remainingHours, restored: u})
+		// 被封鎖的帳號現在沒有在消耗：原本的流量已轉到其他帳號、反映在它們的
+		// 消耗速度裡。再把它過去的速度算進需求會重複計算，讓恢復前的壓力虛高。
+		if !w.blockedUntil.After(now) {
+			elapsed := math.Max(5.0/60.0, horizon-remainingHours)
+			burnPerHour += u / elapsed
+			remaining += 1 - u
+		}
+		events = append(events, dynamic5hRestoreEventsFor(w, now)...)
 	}
-	projected = burnPerHour * dynamic5hWindow.Hours()
-	effectiveRemaining := remaining
-	// Process reset events in time order. A reset restores the consumed part of
-	// that account, but only capacity that forecast demand can actually use in
-	// the remaining horizon is credited. This avoids both extremes: treating a
-	// near reset as zero capacity, or counting a full fresh window that arrives
-	// moments before the forecast ends.
-	sort.Slice(events, func(i, j int) bool { return events[i].afterHours > events[j].afterHours })
-	cumulativeRestored, usefulRecovery := 0.0, 0.0
-	for _, event := range events {
-		cumulativeRestored += event.restored
-		futureDemand := burnPerHour * math.Max(0, dynamic5hWindow.Hours()-event.afterHours)
-		usefulRecovery = math.Min(cumulativeRestored, futureDemand)
-	}
-	effectiveRemaining += usefulRecovery
+	projected = burnPerHour * horizon
+	effectiveRemaining := remaining + dynamic5hUsefulRecovery(events, burnPerHour, horizon)
 	if effectiveRemaining <= 0 {
 		if projected > 0 {
 			return 100, remaining, burnPerHour, projected
@@ -489,6 +506,52 @@ func calculateDynamic5hPressure(windows []dynamic5hAccountWindow, now time.Time)
 		return 0, remaining, burnPerHour, projected
 	}
 	return projected / effectiveRemaining, remaining, burnPerHour, projected
+}
+
+// dynamic5hRestoreEventsFor 回傳帳號在未來加回可用量的時間點。可用帳號在窗口重置時
+// 加回已用量；被封鎖的帳號若在重置前解除，先在解除時加回未用部分、重置時再加回
+// 已用部分，否則在解除時直接得到完整的新窗口。
+func dynamic5hRestoreEventsFor(w dynamic5hAccountWindow, now time.Time) []dynamic5hRestoreEvent {
+	u := math.Max(0, math.Min(1, w.used))
+	resetHours := w.resetAt.Sub(now).Hours()
+	if !w.blockedUntil.After(now) {
+		if u > 0 && resetHours > 0 {
+			return []dynamic5hRestoreEvent{{afterHours: resetHours, restored: u}}
+		}
+		return nil
+	}
+	blockedHours := w.blockedUntil.Sub(now).Hours()
+	if blockedHours >= resetHours {
+		return []dynamic5hRestoreEvent{{afterHours: blockedHours, restored: 1}}
+	}
+	var events []dynamic5hRestoreEvent
+	if 1-u > 0 {
+		events = append(events, dynamic5hRestoreEvent{afterHours: blockedHours, restored: 1 - u})
+	}
+	if u > 0 {
+		events = append(events, dynamic5hRestoreEvent{afterHours: resetHours, restored: u})
+	}
+	return events
+}
+
+// dynamic5hUsefulRecovery 計算預測期間內真正用得到的恢復額度：在 t 小時後加回的
+// 額度只能供 t 之後的需求使用，所以所有在 t 之後加回的額度合計不能超過
+// burnPerHour × (horizon − t)。由最晚的恢復往前逐一套用這個上限即為最大可計入量。
+func dynamic5hUsefulRecovery(events []dynamic5hRestoreEvent, burnPerHour, horizonHours float64) float64 {
+	sorted := append([]dynamic5hRestoreEvent(nil), events...)
+	sort.Slice(sorted, func(i, j int) bool { return sorted[i].afterHours > sorted[j].afterHours })
+	credited := 0.0
+	for _, event := range sorted {
+		if event.restored <= 0 || event.afterHours >= horizonHours {
+			continue
+		}
+		room := burnPerHour*(horizonHours-math.Max(0, event.afterHours)) - credited
+		if room <= 0 {
+			continue
+		}
+		credited += math.Min(event.restored, room)
+	}
+	return credited
 }
 
 func nextDynamic5hPressureState(previous Dynamic5hPressureState, pressure float64, available bool, c config.Dynamic5hPressureConfig) Dynamic5hPressureState {
@@ -512,6 +575,41 @@ func dynamic5hWindowForAccount(a *Account, now time.Time) (dynamic5hAccountWindo
 		return dynamic5hAccountWindow{}, false
 	}
 	return dynamic5hWindowDataForAccount(a, now)
+}
+
+// dynamic5hPressureWindowForAccount 回傳計入壓力值的帳號窗口。除了目前可用的帳號，
+// 暫時無法使用（限流、過載、暫停調度、7 天用滿）的帳號也會計入：現在沒有可用量，
+// 但會在 blockedUntil 恢復。停用、未參與調度、授權到期等帳號不計入。
+func dynamic5hPressureWindowForAccount(a *Account, now time.Time) (dynamic5hAccountWindow, bool) {
+	if a == nil || !a.Schedulable || !a.IsActive() {
+		return dynamic5hAccountWindow{}, false
+	}
+	if a.AutoPauseOnExpired && a.ExpiresAt != nil && !now.Before(*a.ExpiresAt) {
+		return dynamic5hAccountWindow{}, false
+	}
+	if a.IsAPIKeyOrBedrock() && a.IsQuotaExceeded() {
+		return dynamic5hAccountWindow{}, false
+	}
+	w, ok := dynamic5hWindowDataForAccount(a, now)
+	if !ok {
+		return dynamic5hAccountWindow{}, false
+	}
+	for _, until := range []*time.Time{a.RateLimitResetAt, a.OverloadUntil, a.TempUnschedulableUntil} {
+		if until != nil && until.After(now) && until.After(w.blockedUntil) {
+			w.blockedUntil = *until
+		}
+	}
+	if used, ok := resolveAccountExtraNumber(a.Extra, "codex_7d_used_percent"); ok && used >= 100 {
+		reset := parseSchedulingResetAt(a.Extra["codex_7d_reset_at"])
+		switch {
+		case reset == nil:
+			// 沒有 7 天重置時間：預測期間內不會恢復。
+			w.blockedUntil = now.Add(365 * 24 * time.Hour)
+		case reset.After(now) && reset.After(w.blockedUntil):
+			w.blockedUntil = *reset
+		}
+	}
+	return w, true
 }
 
 func dynamic5hWindowDataForAccount(a *Account, now time.Time) (dynamic5hAccountWindow, bool) {

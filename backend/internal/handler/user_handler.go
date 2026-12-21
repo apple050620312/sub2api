@@ -2,6 +2,8 @@ package handler
 
 import (
 	"context"
+	"errors"
+	"net/http"
 	"strings"
 	"time"
 
@@ -46,6 +48,31 @@ func (h *UserHandler) GetDynamic5hPressure(c *gin.Context) {
 		return
 	}
 	response.Success(c, status)
+}
+
+// GetDynamic5hPressureHistory returns the pool pressure history between the
+// RFC3339 start and end query parameters, aggregated into at most a few hundred points.
+func (h *UserHandler) GetDynamic5hPressureHistory(c *gin.Context) {
+	start, startErr := time.Parse(time.RFC3339, c.Query("start"))
+	end, endErr := time.Parse(time.RFC3339, c.Query("end"))
+	if startErr != nil || endErr != nil || !end.After(start) {
+		response.BadRequest(c, "start and end must be RFC3339 times with end after start")
+		return
+	}
+	if h.dynamic5hPressure == nil {
+		response.Error(c, http.StatusServiceUnavailable, "压力历史暂时不可用")
+		return
+	}
+	history, err := h.dynamic5hPressure.PressureHistory(c.Request.Context(), start, end)
+	if err != nil {
+		if errors.Is(err, service.ErrDynamic5hPressureHistoryUnavailable) {
+			response.Error(c, http.StatusServiceUnavailable, "压力历史暂时不可用")
+			return
+		}
+		response.InternalError(c, "压力历史暂时不可用")
+		return
+	}
+	response.Success(c, history)
 }
 
 // NewUserHandler creates a new UserHandler

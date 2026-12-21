@@ -69,6 +69,15 @@
               </div>
             </div>
           </section>
+          <section data-testid="pressure-history" class="rounded-lg border border-gray-200 bg-white p-6 dark:border-dark-700 dark:bg-dark-800">
+            <div class="mb-4 flex flex-wrap items-start justify-between gap-4">
+              <div><h2 class="font-semibold text-gray-900 dark:text-white">压力值历史</h2><p class="mt-2 text-sm leading-6 text-gray-500">每分钟记录一次，保留 30 天；时间范围较长时按区间取平均。平滑压力值达到进入尖峰门槛时启用 5 小时限额，降到退出门槛以下才解除。</p></div>
+              <DateRangePicker v-model:start-date="historyStartDate" v-model:end-date="historyEndDate" @change="onHistoryRangeChange" />
+            </div>
+            <div v-if="historyLoading" class="flex h-64 items-center justify-center"><LoadingSpinner /></div>
+            <div v-else-if="historyChartData" class="h-64"><Line :data="historyChartData" :options="historyChartOptions" /></div>
+            <div v-else class="flex h-64 items-center justify-center text-sm text-gray-500 dark:text-gray-400">该时间范围内暂无压力记录</div>
+          </section>
           <div class="rounded-lg border border-gray-200 bg-white px-5 py-4 text-sm text-gray-500 dark:border-dark-700 dark:bg-dark-800 dark:text-gray-400">
             {{ t('dynamic5h.updatedAt') }}: {{ formatTime(status.pool.evaluated_at) }}
             <span v-if="status.pool.stale" class="ml-2 text-amber-600">{{ t('dynamic5h.stale') }}</span>
@@ -262,6 +271,9 @@ import { useI18n } from 'vue-i18n'
 import { useRoute } from 'vue-router'
 import AppLayout from '@/components/layout/AppLayout.vue'
 import UsageProgressBar from '@/components/account/UsageProgressBar.vue'
+import DateRangePicker from '@/components/common/DateRangePicker.vue'
+import { Chart as ChartJS, CategoryScale, LinearScale, PointElement, LineElement, Tooltip, Legend, Filler } from 'chart.js'
+import { Line } from 'vue-chartjs'
 import Icon from '@/components/icons/Icon.vue'
 import LoadingSpinner from '@/components/common/LoadingSpinner.vue'
 import DataTable from '@/components/common/DataTable.vue'
@@ -271,7 +283,7 @@ import BaseDialog from '@/components/common/BaseDialog.vue'
 import TextArea from '@/components/common/TextArea.vue'
 import StatusBadge from '@/components/common/StatusBadge.vue'
 import ConfirmDialog from '@/components/common/ConfirmDialog.vue'
-import { completeOpenAIOnboarding, deleteServiceAccount, getServiceCenterOverview, setServiceAccountPaused, startOpenAIOnboarding, getDynamic5hPressure, getUserUsageRanking, startServiceAccountReauthorization, completeServiceAccountReauthorization, type OnboardingOAuthStart, type ServiceAccountSummary, type ServiceCenterOverview, type UserUsageRanking } from '@/api/serviceCenter'
+import { completeOpenAIOnboarding, deleteServiceAccount, getServiceCenterOverview, setServiceAccountPaused, startOpenAIOnboarding, getDynamic5hPressure, getDynamic5hPressureHistory, getUserUsageRanking, startServiceAccountReauthorization, completeServiceAccountReauthorization, type OnboardingOAuthStart, type ServiceAccountSummary, type ServiceCenterOverview, type UserUsageRanking, type Dynamic5hPressureHistory } from '@/api/serviceCenter'
 import { useAppStore } from '@/stores/app'
 import type { ApiKey, Group, Dynamic5hRecoveryStep, Dynamic5hUserStatus } from '@/types'
 import { buildGatewayUrl } from '@/api/client'
@@ -533,7 +545,7 @@ const pressureMetrics = computed(() => {
     { label: '每小时消耗估计', value: capacity(pressure.burn_rate_per_hour) },
     { label: '未来五小时需求估计', value: capacity(pressure.projected_demand) },
     { label: '下一小时恢复容量', value: capacity(pressure.capacity_recovering_next_hour) },
-    { label: '有效 / 排除账号', value: `${pressure.account_count} / ${pressure.excluded_account_count}` },
+    { label: '计入 / 暂时无法使用 / 排除账号', value: `${pressure.account_count} / ${pressure.blocked_account_count ?? 0} / ${pressure.excluded_account_count}` },
     { label: '最近窗口恢复时间', value: pressure.next_reset_at ? formatTime(pressure.next_reset_at) : '-' },
   ]
 })
@@ -548,9 +560,99 @@ const refreshingCenter = computed(() => tab.value === 'setup' ? setupLoading.val
 function refreshCenter() {
   if (refreshingCenter.value) return
   if (tab.value === 'setup') void loadSetup()
-  else void load()
+  else { void load(); void loadPressureHistory() }
 }
 
-onMounted(() => { void load(); void loadSetup(); if (tab.value === 'ranking') void loadRanking(1); timer = setInterval(() => void load(), 30_000) })
+ChartJS.register(CategoryScale, LinearScale, PointElement, LineElement, Tooltip, Legend, Filler)
+
+// 壓力歷史：預設最近 24 小時；自選日期時從開始日 0 點到結束日 24 點（未來部分由後端截掉）。
+const HOUR_MS = 3_600_000
+const localDate = (d: Date) => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`
+const historyPreset = ref<string | null>('last24Hours')
+const historyStartDate = ref(localDate(new Date(Date.now() - 24 * HOUR_MS)))
+const historyEndDate = ref(localDate(new Date()))
+const pressureHistory = ref<Dynamic5hPressureHistory | null>(null)
+const historyLoading = ref(false)
+
+function historyRange(): { start: Date; end: Date } {
+  if (historyPreset.value === 'last24Hours') {
+    const end = new Date()
+    return { start: new Date(end.getTime() - 24 * HOUR_MS), end }
+  }
+  const start = new Date(`${historyStartDate.value}T00:00:00`)
+  const end = new Date(`${historyEndDate.value}T00:00:00`)
+  end.setDate(end.getDate() + 1)
+  return { start, end }
+}
+
+async function loadPressureHistory() {
+  historyLoading.value = true
+  try {
+    const { start, end } = historyRange()
+    pressureHistory.value = await getDynamic5hPressureHistory(start.toISOString(), end.toISOString())
+  } catch {
+    pressureHistory.value = null
+  } finally {
+    historyLoading.value = false
+  }
+}
+
+function onHistoryRangeChange(range: { startDate: string; endDate: string; preset: string | null }) {
+  historyPreset.value = range.preset
+  historyStartDate.value = range.startDate
+  historyEndDate.value = range.endDate
+  void loadPressureHistory()
+}
+
+const historyLabel = (value: string, history: Dynamic5hPressureHistory) => {
+  const d = new Date(value)
+  const pad = (n: number) => String(n).padStart(2, '0')
+  const day = `${pad(d.getMonth() + 1)}-${pad(d.getDate())}`
+  if (history.bucket_seconds >= 86400) return day
+  const time = `${pad(d.getHours())}:${pad(d.getMinutes())}`
+  const spanMs = new Date(history.end).getTime() - new Date(history.start).getTime()
+  return spanMs > 24 * HOUR_MS ? `${day} ${time}` : time
+}
+
+const historyChartData = computed(() => {
+  const history = pressureHistory.value
+  if (!history?.points?.length) return null
+  const percent = (value: number) => Math.round(value * 10000) / 100
+  const points = history.points
+  const line = (label: string, data: number[], color: string, extra: Record<string, unknown> = {}) => ({
+    label, data, borderColor: color, backgroundColor: `${color}22`, borderWidth: 2, pointRadius: 0, pointHoverRadius: 4, tension: 0.3, ...extra,
+  })
+  return {
+    labels: points.map((point) => historyLabel(point.at, history)),
+    datasets: [
+      line('平滑压力值', points.map((point) => percent(point.pressure)), '#3b82f6', { fill: true }),
+      line('区间最高', points.map((point) => percent(point.max_pressure)), '#f59e0b', { borderWidth: 1 }),
+      line('即时压力值', points.map((point) => percent(point.raw_pressure)), '#9ca3af', { borderWidth: 1 }),
+      line('进入尖峰门槛', points.map(() => percent(history.peak_threshold)), '#ef4444', { borderDash: [6, 4], borderWidth: 1, tension: 0 }),
+      line('退出尖峰门槛', points.map(() => percent(history.normal_threshold)), '#10b981', { borderDash: [6, 4], borderWidth: 1, tension: 0 }),
+    ],
+  }
+})
+
+const historyChartOptions = computed(() => {
+  const dark = document.documentElement.classList.contains('dark')
+  const text = dark ? '#e5e7eb' : '#374151'
+  const grid = dark ? '#374151' : '#e5e7eb'
+  return {
+    responsive: true,
+    maintainAspectRatio: false,
+    interaction: { intersect: false, mode: 'index' as const },
+    plugins: {
+      legend: { position: 'top' as const, labels: { color: text, usePointStyle: true, pointStyle: 'circle', padding: 15, font: { size: 11 } } },
+      tooltip: { callbacks: { label: (context: any) => `${context.dataset.label}: ${Number(context.raw).toFixed(1)}%` } },
+    },
+    scales: {
+      x: { grid: { color: grid }, ticks: { color: text, font: { size: 10 }, maxTicksLimit: 12 } },
+      y: { beginAtZero: true, grid: { color: grid }, ticks: { color: text, font: { size: 10 }, callback: (value: string | number) => `${value}%` } },
+    },
+  }
+})
+
+onMounted(() => { void load(); void loadSetup(); void loadPressureHistory(); if (tab.value === 'ranking') void loadRanking(1); timer = setInterval(() => void load(), 30_000) })
 onBeforeUnmount(() => { if (timer) clearInterval(timer) })
 </script>

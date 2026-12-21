@@ -74,6 +74,29 @@ export async function getDynamic5hPressure(): Promise<Dynamic5hUserStatus> {
   return data
 }
 
+// 號池壓力歷史的一個區間彙總：pressure／raw_pressure 為平均值，max_pressure 為區間最高。
+export interface Dynamic5hPressureHistoryPoint {
+  at: string
+  pressure: number
+  max_pressure: number
+  raw_pressure: number
+  peak: boolean
+}
+
+export interface Dynamic5hPressureHistory {
+  start: string
+  end: string
+  bucket_seconds: number
+  peak_threshold: number
+  normal_threshold: number
+  points: Dynamic5hPressureHistoryPoint[]
+}
+
+export async function getDynamic5hPressureHistory(start: string, end: string): Promise<Dynamic5hPressureHistory> {
+  const { data } = await apiClient.get<Dynamic5hPressureHistory>('/user/5h-pressure/history', { params: { start, end } })
+  return data
+}
+
 export interface UserUsageRanking {
   items: Array<{ rank: number; username: string; actual_cost: number }>
   page: number

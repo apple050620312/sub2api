@@ -18,6 +18,7 @@ vi.mock('vue-i18n', async () => {
 })
 vi.mock('@/api/serviceCenter', () => ({
   getDynamic5hPressure: getUserStatus,
+  getDynamic5hPressureHistory: vi.fn().mockResolvedValue({ start: '', end: '', bucket_seconds: 60, peak_threshold: 1, normal_threshold: 0.9, points: [] }),
   getUserUsageRanking: getRanking,
   default: { getDynamic5hPressure: getUserStatus },
 }))

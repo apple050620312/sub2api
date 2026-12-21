@@ -6,6 +6,7 @@
 - 同步前的版本保存在 `backup-pre-v0.2.30-20261218`，並已推送到 fork。
 - fork 的服務中心功能集中在 `/service-center` 與 `/admin/service-center`；管理員服務管理頁包含 5 小時用量、帳號／Discord／引導配置、訂閱管理與外觀設定。
 - 舊的 Discord 重置監測已從產品介面與啟動流程移除，歷史資料表與舊服務檔案只作為資料相容紀錄，不要重新接回。使用者已於 2026-12-20 要求以 Telegram 頻道重新推出自動重置：新版為 `CodexResetWatchService`，讀取 `willcodexreset`、`codex_resets`、`aisenteylab`、`codexresetalerts` 四個頻道（各 10 分鐘一次、彼此錯開），至少 2 個頻道確認直接用量重置才建立延遲執行、可取消的預約重置（見 `docs/subscription-reset-schedules.md`）；重置卡與預告不觸發，判斷不使用模型。
+- 號池壓力值（`dynamic_5h_pressure.go`）的尖峰狀態會啟用 5 小時限額。2026-12-21 依使用者要求避免額度快恢復前壓力虛高：暫時無法使用的帳號仍計入容量並在解除時加回、恢復額度依各自時間計入、需求只看目前可用帳號；背景每分鐘寫入 `dynamic_5h_pressure_history`（保留 30 天），服務中心顯示可選時間的壓力歷史圖（見 `deploy/SERVICE_CENTER.md`）。
 - 管理員自訂 CSS 使用設定鍵 `panel_custom_css`，由 `/api/v1/settings/custom.css` 提供給所有面板訪客；編輯器位於服務管理的「外觀」頁，支援多檔案、各自啟用與排序。
 - 內建 CSS 主題放在 `backend/internal/service/assets/panel-design-theme.css`，根據使用者提供的深色與淺色設計稿製作，中文使用 Noto Sans SC，首次提供時預設停用；升級舊單檔設定時必須保留原樣式。
 - 更新內建主題時只可自動替換內容與已知舊版完全一致的預設檔，保留使用者自行修改或刪除的內容及檔案順序與啟用狀態。

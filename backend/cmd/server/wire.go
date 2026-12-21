@@ -136,6 +136,7 @@ func provideCleanup(
 	openAIAutoReset *service.OpenAIQuotaAutoResetService,
 	subscriptionResetSchedules *service.SubscriptionResetScheduleService,
 	codexResetWatch *service.CodexResetWatchService,
+	dynamic5hPressure *service.Dynamic5hPressureService,
 	promptAudit *securityaudit.PromptService,
 	pluginManager *service.PluginManager,
 ) func() {
@@ -171,6 +172,12 @@ func provideCleanup(
 			{"CodexResetWatchService", func() error {
 				if codexResetWatch != nil {
 					codexResetWatch.Stop()
+				}
+				return nil
+			}},
+			{"Dynamic5hPressureHistoryRecorder", func() error {
+				if dynamic5hPressure != nil {
+					dynamic5hPressure.StopHistoryRecorder()
 				}
 				return nil
 			}},

@@ -2081,6 +2081,8 @@ export interface Dynamic5hPressureStatus {
   evaluated_at: string
   capacity_recovering_next_hour: number
   excluded_account_count: number
+  // 計入壓力值、但目前暫時無法使用（限流、過載、暫停調度、7 天用滿）的帳號數。
+  blocked_account_count?: number
   next_reset_at?: string
   peak_threshold: number
   normal_threshold: number
