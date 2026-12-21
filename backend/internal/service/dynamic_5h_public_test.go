@@ -82,8 +82,9 @@ func TestDynamic5hPublicPoolUsageUsesQuotaEligibleAccountsForFiveHourAverage(t *
 
 	rateLimited := valid(90, 30)
 	rateLimited.RateLimitResetAt = timePtr(now.Add(time.Hour))
-	_, pressureEligible := dynamic5hWindowForAccount(&rateLimited, now)
-	require.False(t, pressureEligible, "临时运行时阻塞仍应从即时压力容量中移除账号")
+	window, pressureEligible := dynamic5hPressureWindowForAccount(&rateLimited, now)
+	require.True(t, pressureEligible, "限流中的账号仍计入压力值，在解除时加回额度")
+	require.Equal(t, now.Add(time.Hour), window.blockedUntil, "限流期间没有可用量")
 	exhausted := valid(80, 100)
 	unschedulable := valid(70, 40)
 	unschedulable.Schedulable = false

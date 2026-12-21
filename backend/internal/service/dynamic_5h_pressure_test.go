@@ -162,31 +162,32 @@ func TestDynamic5hPressureThresholdsRejectInvalidValues(t *testing.T) {
 	}
 }
 
-func TestDynamic5hSevenDayExhaustionRemovesCapacityUntilRecovery(t *testing.T) {
+func TestDynamic5hSevenDayExhaustionBlocksCapacityUntilRecovery(t *testing.T) {
 	now := time.Date(2026, 9, 18, 0, 0, 0, 0, time.UTC)
+	sevenDayReset := now.Add(6 * 24 * time.Hour)
 	account := &Account{Platform: PlatformOpenAI, Type: AccountTypeAPIKey, Status: StatusActive, Schedulable: true, Extra: map[string]any{
 		"codex_5h_used_percent": 25.0,
 		"codex_5h_reset_at":     now.Add(time.Hour).Format(time.RFC3339),
 		"codex_7d_used_percent": 100.0,
-		"codex_7d_reset_at":     now.Add(6 * 24 * time.Hour).Format(time.RFC3339),
+		"codex_7d_reset_at":     sevenDayReset.Format(time.RFC3339),
 	}}
 
-	_, ok := dynamic5hWindowForAccount(account, now)
-	require.False(t, ok, "an exhausted 7d account contributes zero effective 5h capacity")
-
-	account.Extra["codex_5h_used_percent"] = 0.0
-	account.Extra["codex_5h_reset_at"] = now.Add(5 * time.Hour).Format(time.RFC3339)
-	_, ok = dynamic5hWindowForAccount(account, now.Add(time.Hour))
-	require.False(t, ok, "a 5h reset must not restore capacity while 7d is still exhausted")
+	w, ok := dynamic5hPressureWindowForAccount(account, now)
+	require.True(t, ok)
+	require.Equal(t, sevenDayReset, w.blockedUntil, "an exhausted 7d account has no 5h capacity until the 7d reset")
+	for _, event := range dynamic5hRestoreEventsFor(w, now) {
+		require.Greater(t, event.afterHours, dynamic5hWindow.Hours(), "nothing returns inside the forecast horizon")
+	}
 
 	account.Extra["codex_7d_used_percent"] = 0.0
 	account.Extra["codex_7d_reset_at"] = now.Add(-time.Minute).Format(time.RFC3339)
-	_, ok = dynamic5hWindowForAccount(account, now.Add(time.Hour))
-	require.True(t, ok, "capacity returns only after 7d recovery and schedulability")
+	w, ok = dynamic5hPressureWindowForAccount(account, now.Add(time.Hour))
+	require.True(t, ok)
+	require.True(t, w.blockedUntil.IsZero(), "capacity returns after the 7d recovery")
 
 	account.Schedulable = false
-	_, ok = dynamic5hWindowForAccount(account, now.Add(time.Hour))
-	require.False(t, ok, "a recovered but unschedulable account still contributes zero")
+	_, ok = dynamic5hPressureWindowForAccount(account, now.Add(time.Hour))
+	require.False(t, ok, "an unschedulable account never contributes")
 }
 
 func TestDynamic5hExpiredOpenAIWindowReturnsAsFreshIdleCapacity(t *testing.T) {
@@ -198,10 +199,11 @@ func TestDynamic5hExpiredOpenAIWindowReturnsAsFreshIdleCapacity(t *testing.T) {
 		"codex_7d_reset_at":     now.Add(4 * 24 * time.Hour).Format(time.RFC3339),
 	}}
 
-	window, ok := dynamic5hWindowForAccount(account, now)
+	window, ok := dynamic5hPressureWindowForAccount(account, now)
 	require.True(t, ok)
 	require.Zero(t, window.used)
 	require.Equal(t, now.Add(dynamic5hWindow), window.resetAt)
+	require.True(t, window.blockedUntil.IsZero())
 
 	diagnostic := dynamic5hAccountDiagnostic(account, now)
 	require.True(t, diagnostic.Included)
@@ -211,7 +213,7 @@ func TestDynamic5hExpiredOpenAIWindowReturnsAsFreshIdleCapacity(t *testing.T) {
 	require.Nil(t, diagnostic.FiveHourReset)
 }
 
-func TestDynamic5hExpiredOpenAIWindowStaysExcludedWhileSevenDayIsExhausted(t *testing.T) {
+func TestDynamic5hExpiredOpenAIWindowStaysBlockedWhileSevenDayIsExhausted(t *testing.T) {
 	now := time.Date(2026, 9, 18, 5, 0, 0, 0, time.UTC)
 	account := &Account{Platform: PlatformOpenAI, Type: AccountTypeAPIKey, Status: StatusActive, Schedulable: true, Extra: map[string]any{
 		"codex_5h_used_percent": 100.0,
@@ -220,24 +222,25 @@ func TestDynamic5hExpiredOpenAIWindowStaysExcludedWhileSevenDayIsExhausted(t *te
 		"codex_7d_reset_at":     now.Add(24 * time.Hour).Format(time.RFC3339),
 	}}
 
-	_, ok := dynamic5hWindowForAccount(account, now)
-	require.False(t, ok)
+	w, ok := dynamic5hPressureWindowForAccount(account, now)
+	require.True(t, ok)
+	require.Equal(t, now.Add(24*time.Hour), w.blockedUntil)
 	diagnostic := dynamic5hAccountDiagnostic(account, now)
 	require.False(t, diagnostic.Included)
 	require.Equal(t, "seven_day_exhausted", diagnostic.Reason)
 }
 
-func TestDynamic5hRuntimeUnavailableAccountsDoNotContribute(t *testing.T) {
+func TestDynamic5hRuntimeUnavailableAccountsAreBlockedOrExcluded(t *testing.T) {
 	now := time.Date(2026, 9, 18, 0, 0, 0, 0, time.UTC)
 	base := Account{Platform: PlatformOpenAI, Type: AccountTypeAPIKey, Status: StatusActive, Schedulable: true, Extra: map[string]any{
 		"codex_5h_used_percent": 20.0, "codex_5h_reset_at": now.Add(4 * time.Hour).Format(time.RFC3339),
 	}}
-	require.True(t, dynamic5hAccountAvailable(&base, now))
+	w, ok := dynamic5hPressureWindowForAccount(&base, now)
+	require.True(t, ok)
+	require.True(t, w.blockedUntil.IsZero())
 
 	until := now.Add(time.Hour)
 	for name, mutate := range map[string]func(*Account){
-		"disabled":                func(a *Account) { a.Schedulable = false },
-		"error":                   func(a *Account) { a.Status = StatusError },
 		"rate limited":            func(a *Account) { a.RateLimitResetAt = &until },
 		"overloaded":              func(a *Account) { a.OverloadUntil = &until },
 		"temporarily unavailable": func(a *Account) { a.TempUnschedulableUntil = &until },
@@ -245,7 +248,20 @@ func TestDynamic5hRuntimeUnavailableAccountsDoNotContribute(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			account := base
 			mutate(&account)
-			require.False(t, dynamic5hAccountAvailable(&account, now))
+			w, ok := dynamic5hPressureWindowForAccount(&account, now)
+			require.True(t, ok, "a temporary block still recovers inside the horizon")
+			require.Equal(t, until, w.blockedUntil)
+		})
+	}
+	for name, mutate := range map[string]func(*Account){
+		"disabled": func(a *Account) { a.Schedulable = false },
+		"error":    func(a *Account) { a.Status = StatusError },
+	} {
+		t.Run(name, func(t *testing.T) {
+			account := base
+			mutate(&account)
+			_, ok := dynamic5hPressureWindowForAccount(&account, now)
+			require.False(t, ok)
 		})
 	}
 }
@@ -255,7 +271,7 @@ func TestDynamic5hWindowForAccountOnlySupportsOpenAI(t *testing.T) {
 	openAI := &Account{Platform: PlatformOpenAI, Type: AccountTypeOAuth, Status: StatusActive, Schedulable: true, Extra: map[string]any{
 		"codex_5h_used_percent": 35.0, "codex_5h_reset_at": now.Add(time.Hour).Format(time.RFC3339),
 	}}
-	w, ok := dynamic5hWindowForAccount(openAI, now)
+	w, ok := dynamic5hPressureWindowForAccount(openAI, now)
 	require.True(t, ok)
 	require.InDelta(t, 0.35, w.used, 1e-9)
 
@@ -267,10 +283,9 @@ func TestDynamic5hWindowForAccountOnlySupportsOpenAI(t *testing.T) {
 				platform + "_5h_used_percent": 40.0,
 				platform + "_5h_reset_at":     reset.Format(time.RFC3339),
 			}}
-			window, included := dynamic5hWindowForAccount(account, now)
+			window, included := dynamic5hPressureWindowForAccount(account, now)
 			require.False(t, included)
 			require.Zero(t, window)
-			require.False(t, dynamic5hAccountQuotaEligible(account, now))
 			require.Equal(t, "unsupported_platform", dynamic5hAccountDiagnostic(account, now).Reason)
 		})
 	}

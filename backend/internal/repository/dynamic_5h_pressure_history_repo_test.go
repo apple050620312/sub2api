@@ -18,7 +18,7 @@ func TestDynamic5hPressureHistoryInsertIgnoresSameMinute(t *testing.T) {
 	repo := &dynamic5hPolicyRepository{db: db}
 	at := time.Date(2026, 12, 21, 3, 4, 0, 0, time.UTC)
 
-	mock.ExpectExec(regexp.QuoteMeta(`INSERT INTO dynamic_5h_pressure_history`) + `.*ON CONFLICT \(sampled_at\) DO NOTHING`).
+	mock.ExpectExec(regexp.QuoteMeta(`INSERT INTO dynamic_5h_pressure_history`)+`.*ON CONFLICT \(sampled_at\) DO NOTHING`).
 		WithArgs(at, 0.5, 0.6, true, 4, 1, 1.0, 0.9).
 		WillReturnResult(sqlmock.NewResult(0, 1))
 	require.NoError(t, repo.InsertDynamic5hPressureSample(context.Background(), service.Dynamic5hPressureSample{

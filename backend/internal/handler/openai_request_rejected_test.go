@@ -52,7 +52,8 @@ func TestOpenAIForwardErrorResponse_RelaysRequestRejectionAsJSON(t *testing.T) {
 
 	var parsed map[string]any
 	require.NoError(t, json.Unmarshal(w.Body.Bytes(), &parsed))
-	errorObj := parsed["error"].(map[string]any)
+	errorObj, ok := parsed["error"].(map[string]any)
+	require.True(t, ok)
 	require.Equal(t, "invalid_request_error", errorObj["type"])
 	require.Equal(t, "The combined audio input is too large.", errorObj["message"])
 }

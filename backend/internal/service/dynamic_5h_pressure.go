@@ -570,13 +570,6 @@ func nextDynamic5hPressureState(previous Dynamic5hPressureState, pressure float6
 	return Dynamic5hPressureNormal
 }
 
-func dynamic5hWindowForAccount(a *Account, now time.Time) (dynamic5hAccountWindow, bool) {
-	if !dynamic5hAccountAvailable(a, now) {
-		return dynamic5hAccountWindow{}, false
-	}
-	return dynamic5hWindowDataForAccount(a, now)
-}
-
 // dynamic5hPressureWindowForAccount 回傳計入壓力值的帳號窗口。除了目前可用的帳號，
 // 暫時無法使用（限流、過載、暫停調度、7 天用滿）的帳號也會計入：現在沒有可用量，
 // 但會在 blockedUntil 恢復。停用、未參與調度、授權到期等帳號不計入。
@@ -640,51 +633,6 @@ func dynamic5hWindowDataForAccount(a *Account, now time.Time) (dynamic5hAccountW
 	default:
 		return dynamic5hAccountWindow{}, false
 	}
-}
-
-func dynamic5hAccountQuotaEligible(a *Account, now time.Time) bool {
-	if a == nil || !a.Schedulable || !a.IsActive() {
-		return false
-	}
-	if a.AutoPauseOnExpired && a.ExpiresAt != nil && !now.Before(*a.ExpiresAt) {
-		return false
-	}
-	if a.IsAPIKeyOrBedrock() && a.IsQuotaExceeded() {
-		return false
-	}
-	platform := strings.ToLower(strings.TrimSpace(a.Platform))
-	if platform != PlatformOpenAI {
-		return false
-	}
-	var usedKeys, resetKeys []string
-	switch platform {
-	case PlatformOpenAI:
-		usedKeys = []string{"codex_7d_used_percent"}
-		resetKeys = []string{"codex_7d_reset_at"}
-	}
-	for i, key := range usedKeys {
-		used, ok := resolveAccountExtraNumber(a.Extra, key)
-		if !ok {
-			continue
-		}
-		reset := parseSchedulingResetAt(a.Extra[resetKeys[i]])
-		if used >= 100 && (reset == nil || reset.After(now)) {
-			return false
-		}
-	}
-	return true
-}
-
-func dynamic5hAccountAvailable(a *Account, now time.Time) bool {
-	if !dynamic5hAccountQuotaEligible(a, now) {
-		return false
-	}
-	if (a.OverloadUntil != nil && now.Before(*a.OverloadUntil)) ||
-		(a.RateLimitResetAt != nil && now.Before(*a.RateLimitResetAt)) ||
-		(a.TempUnschedulableUntil != nil && now.Before(*a.TempUnschedulableUntil)) {
-		return false
-	}
-	return true
 }
 
 func (s *Dynamic5hPressureService) AdminStatus(ctx context.Context, refresh bool) Dynamic5hPressureStatus {
@@ -798,7 +746,7 @@ type dynamic5hPublicWindowSample struct {
 // dynamic5hPublicAccountUsable 判斷帳號本身是否可用（號池總覽的計入條件）。
 // 額度用滿等待重置、上游限流、過載或暫時不可調度都屬於「可用但暫時沒有餘量」，
 // 會以實際用量計入；只排除停用、未參與調度、授權到期、本地額度上限與非 OpenAI 帳號。
-// 此函式只用於顯示，不影響尖峰判斷使用的 dynamic5hAccountAvailable。
+// 此函式只用於顯示，不影響尖峰判斷使用的 dynamic5hPressureWindowForAccount。
 func dynamic5hPublicAccountUsable(a *Account, now time.Time) bool {
 	if a == nil || !a.Schedulable || !a.IsActive() {
 		return false
