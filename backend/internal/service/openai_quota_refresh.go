@@ -130,12 +130,17 @@ func (s *OpenAIQuotaRefreshService) refreshAll(ctx context.Context) {
 	for page := 1; ; page++ {
 		accounts, pageInfo, err := s.accounts.ListWithFilters(ctx, pagination.PaginationParams{
 			Page: page, PageSize: openAIQuotaRefreshBatchSize,
-		}, PlatformOpenAI, AccountTypeOAuth, StatusActive, "", 0, "")
+		}, PlatformOpenAI, AccountTypeOAuth, "", "", 0, "")
 		if err != nil {
 			slog.Warn("openai_quota_refresh_list_failed", "page", page, "error", err)
 			return
 		}
 		for _, account := range accounts {
+			// 倉庫的 active 篩選會排除限流中與暫停排程的帳號，正是最需要知道
+			// 額度何時恢復的帳號，因此在這裡只看帳號本身是否啟用。
+			if account.Status != StatusActive {
+				continue
+			}
 			select {
 			case <-ctx.Done():
 				return

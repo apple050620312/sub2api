@@ -66,6 +66,12 @@ func TestOpenAIQuotaRefreshReadsEveryActiveOAuthAccount(t *testing.T) {
 	for id := int64(1); id <= 120; id++ {
 		accounts = append(accounts, Account{ID: id, Platform: PlatformOpenAI, Type: AccountTypeOAuth, Status: StatusActive, Schedulable: id%2 == 0})
 	}
+	// The repository's "active" filter hides rate-limited and paused accounts,
+	// which are exactly the ones whose recovery must be noticed.
+	limited := time.Now().Add(time.Hour)
+	accounts[2].RateLimitResetAt = &limited
+	accounts[3].TempUnschedulableUntil = &limited
+	accounts = append(accounts, Account{ID: 500, Platform: PlatformOpenAI, Type: AccountTypeOAuth, Status: StatusError})
 	repo := &quotaRefreshAccountsStub{accounts: accounts}
 	reader := &quotaRefreshReaderStub{fail: map[int64]bool{7: true}}
 	writer := &quotaRefreshWriterStub{written: map[int64]map[string]any{}, recovery: map[int64]bool{}}
@@ -73,8 +79,9 @@ func TestOpenAIQuotaRefreshReadsEveryActiveOAuthAccount(t *testing.T) {
 
 	svc.refreshAll(context.Background())
 
-	require.Len(t, reader.queried, 120, "every page and unschedulable accounts are read too")
-	require.Contains(t, repo.filters, PlatformOpenAI+"/"+AccountTypeOAuth+"/"+StatusActive)
+	require.Len(t, reader.queried, 120, "every page, unschedulable and rate-limited accounts are read too")
+	require.NotContains(t, reader.queried, int64(500), "accounts in error are skipped")
+	require.Contains(t, repo.filters, PlatformOpenAI+"/"+AccountTypeOAuth+"/")
 	require.Len(t, writer.written, 119, "a failed read keeps the previous snapshot")
 	require.NotContains(t, writer.written, int64(7))
 	require.Equal(t, 42.0, writer.written[8]["codex_5h_used_percent"])
