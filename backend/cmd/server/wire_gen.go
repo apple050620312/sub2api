@@ -371,7 +371,8 @@ func initializeApplication(buildInfo handler.BuildInfo) (*Application, error) {
 	channelMonitorRunner := service.ProvideChannelMonitorRunner(channelMonitorService, settingService, channelMonitorQuotaFetcher, leaderLockCache)
 	channelMonitorV2Aggregator := service.ProvideChannelMonitorV2Aggregator(channelMonitorV2Repository, db, settingService)
 	userPlatformQuotaUsageFlusher := service.ProvideUserPlatformQuotaUsageFlusher(configConfig, billingCache, serviceUserPlatformQuotaRepository, timingWheelService)
-	appLifecycle := provideAppLifecycle(client, redisClient, opsMetricsCollector, opsAggregationService, opsAlertEvaluatorService, opsCleanupService, opsScheduledReportService, opsSystemLogSink, opsService, opsIngressRejectAggregator, apiKeyService, authCacheInvalidationWorker, schedulerSnapshotService, tokenRefreshService, accountExpiryService, cnProviderBalanceCheckService, openAICodexVersionSyncService, claudeCodeVersionSyncService, proxyExpiryService, subscriptionExpiryService, usageCleanupService, idempotencyCleanupService, geminiCachedContentService, batchImageCleanupService, batchImageWorkerRuntime, pricingService, emailQueueService, billingCacheService, usageRecordWorkerPool, usageBillingLaneCombiner, balanceNotifyService, digestSessionStore, subscriptionService, oAuthService, openAIOAuthService, geminiOAuthService, antigravityOAuthService, grokOAuthService, openAIGatewayService, scheduledTestRunnerService, backupService, paymentOrderExpiryService, channelMonitorRunner, channelMonitorV2Aggregator, userPlatformQuotaUsageFlusher, upstreamBillingProbeService, ollamaCloudUsageService, openCodeGoUsageService, auditLogService, openAIQuotaAutoResetService, subscriptionResetScheduleService, codexResetWatchService, dynamic5hPressureService, promptService, pluginManager)
+	openAIQuotaRefreshService := service.ProvideOpenAIQuotaRefreshService(accountRepository, openAIQuotaService, accountUsageService, leaderLockCache)
+	appLifecycle := provideAppLifecycle(client, redisClient, opsMetricsCollector, opsAggregationService, opsAlertEvaluatorService, opsCleanupService, opsScheduledReportService, opsSystemLogSink, opsService, opsIngressRejectAggregator, apiKeyService, authCacheInvalidationWorker, schedulerSnapshotService, tokenRefreshService, accountExpiryService, cnProviderBalanceCheckService, openAICodexVersionSyncService, claudeCodeVersionSyncService, proxyExpiryService, subscriptionExpiryService, usageCleanupService, idempotencyCleanupService, geminiCachedContentService, batchImageCleanupService, batchImageWorkerRuntime, pricingService, emailQueueService, billingCacheService, usageRecordWorkerPool, usageBillingLaneCombiner, balanceNotifyService, digestSessionStore, subscriptionService, oAuthService, openAIOAuthService, geminiOAuthService, antigravityOAuthService, grokOAuthService, openAIGatewayService, scheduledTestRunnerService, backupService, paymentOrderExpiryService, channelMonitorRunner, channelMonitorV2Aggregator, userPlatformQuotaUsageFlusher, upstreamBillingProbeService, ollamaCloudUsageService, openCodeGoUsageService, auditLogService, openAIQuotaAutoResetService, subscriptionResetScheduleService, codexResetWatchService, dynamic5hPressureService, openAIQuotaRefreshService, promptService, pluginManager)
 	v := provideCleanupFromLifecycle(appLifecycle)
 	application := &Application{
 		Server:                  httpServer,
@@ -482,6 +483,7 @@ func provideCleanup(
 	subscriptionResetSchedules *service.SubscriptionResetScheduleService,
 	codexResetWatch *service.CodexResetWatchService,
 	dynamic5hPressure *service.Dynamic5hPressureService,
+	openAIQuotaRefresh *service.OpenAIQuotaRefreshService,
 	promptAudit *securityaudit.PromptService,
 	pluginManager *service.PluginManager,
 ) func() {
@@ -539,6 +541,7 @@ func provideCleanup(
 		subscriptionResetSchedules,
 		codexResetWatch,
 		dynamic5hPressure,
+		openAIQuotaRefresh,
 		promptAudit,
 		pluginManager,
 	).Cleanup
@@ -598,6 +601,7 @@ func provideAppLifecycle(
 	subscriptionResetSchedules *service.SubscriptionResetScheduleService,
 	codexResetWatch *service.CodexResetWatchService,
 	dynamic5hPressure *service.Dynamic5hPressureService,
+	openAIQuotaRefresh *service.OpenAIQuotaRefreshService,
 	promptAudit *securityaudit.PromptService,
 	pluginManager *service.PluginManager,
 ) *AppLifecycle {
@@ -624,6 +628,12 @@ func provideAppLifecycle(
 	}
 
 	backgroundSteps := []cleanupStep{
+		{"OpenAIQuotaRefreshService", func() error {
+			if openAIQuotaRefresh != nil {
+				openAIQuotaRefresh.Stop()
+			}
+			return nil
+		}},
 		{"CodexResetWatchService", func() error {
 			if codexResetWatch != nil {
 				codexResetWatch.Stop()

@@ -154,6 +154,7 @@ func provideCleanup(
 	subscriptionResetSchedules *service.SubscriptionResetScheduleService,
 	codexResetWatch *service.CodexResetWatchService,
 	dynamic5hPressure *service.Dynamic5hPressureService,
+	openAIQuotaRefresh *service.OpenAIQuotaRefreshService,
 	promptAudit *securityaudit.PromptService,
 	pluginManager *service.PluginManager,
 ) func() {
@@ -211,6 +212,7 @@ func provideCleanup(
 		subscriptionResetSchedules,
 		codexResetWatch,
 		dynamic5hPressure,
+		openAIQuotaRefresh,
 		promptAudit,
 		pluginManager,
 	).Cleanup
@@ -270,6 +272,7 @@ func provideAppLifecycle(
 	subscriptionResetSchedules *service.SubscriptionResetScheduleService,
 	codexResetWatch *service.CodexResetWatchService,
 	dynamic5hPressure *service.Dynamic5hPressureService,
+	openAIQuotaRefresh *service.OpenAIQuotaRefreshService,
 	promptAudit *securityaudit.PromptService,
 	pluginManager *service.PluginManager,
 ) *AppLifecycle {
@@ -298,6 +301,12 @@ func provideAppLifecycle(
 	// Background schedulers & queue consumers that should stop as soon as a
 	// retiring worker begins draining (guarded by bgStopOnce so they never run twice).
 	backgroundSteps := []cleanupStep{
+		{"OpenAIQuotaRefreshService", func() error {
+			if openAIQuotaRefresh != nil {
+				openAIQuotaRefresh.Stop()
+			}
+			return nil
+		}},
 		{"CodexResetWatchService", func() error {
 			if codexResetWatch != nil {
 				codexResetWatch.Stop()
