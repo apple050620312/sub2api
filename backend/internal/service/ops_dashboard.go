@@ -65,7 +65,7 @@ func (s *OpsService) GetDashboardOverview(ctx context.Context, filter *OpsDashbo
 		log.Printf("[Ops] ListJobHeartbeats failed: %v", err)
 	}
 
-	overview.HealthScore = computeDashboardHealthScore(time.Now().UTC(), overview)
+	overview.HealthScore = computeDashboardHealthScoreWithTTFTMax(time.Now().UTC(), overview, s.opsHealthScoreTTFTMax(ctx))
 
 	return overview, nil
 }
