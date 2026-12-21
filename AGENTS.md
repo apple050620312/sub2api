@@ -30,10 +30,10 @@
 - 目前工作分支是 `main`。未合併的 `integrate-klno` 與 `feat/codex-executor-cliproxyapi` 仍保留，除非確認內容不再需要，否則不要刪除。
 - `upstream` 指向 `https://github.com/Wei-Shaw/sub2api.git`；`klno-upstream` 指向 KlN-4096 fork。
 - 服務管理頁的訂閱管理使用既有 `/admin/subscriptions` API，群組切換使用 `/admin/subscriptions/:id/switch-group`。
-- 使用者不希望操作原本的部署主機；除非使用者之後重新明確要求，不要登入、修改或部署至該主機。映像由既有 GitHub Actions 流程產生，不需額外手動處理。
+- 部署目標是正式主機的 `/root/sub2api-deploy`（以 `update-ghcr.sh` 指定 Feature Image 的 digest）。使用者已於 2026-12-21 授權：推送後 `Feature Image` 建置成功就直接部署，不必等一般 CI、也不必再詢問。正式資料庫仍只做唯讀查詢，修改資料或設定前要先確認。
 - 推送前需確認 `git status` 乾淨、`main` 沒有意外重置。
 - 本機只跑關鍵測試：新增或修改的測試、受影響的測試案例（`go test -run`、相關 Vitest spec）、`go build`／`go vet` 與前端 typecheck。不要在本機等完整測試套件（例如整個 `internal/service` 套件要好幾分鐘）；推送後交給 GitHub Actions 的 CI 跑完整測試，CI 失敗再依失敗工作補跑與修正。
-- 推送 `main` 後要監看 `Feature Image` workflow 與一般 CI；Feature Image 成功後回報，CI 失敗則先處理失敗原因再回報。
+- 推送 `main` 後監看 `Feature Image` workflow，成功即部署並回報；一般 CI 在背景跑，失敗時再依失敗工作修正並重新部署。
 
 ## 項目規範
 
