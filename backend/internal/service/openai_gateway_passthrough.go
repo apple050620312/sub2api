@@ -2017,6 +2017,10 @@ func (s *OpenAIGatewayService) handleOpenAIStreamTerminalAccountSideEffects(
 	// administrator's temp-unschedulable rules, as their HTTP counterparts do.
 	switch statusCode {
 	case http.StatusBadGateway:
+		// 請求內容本身的錯誤（客戶端 400）與帳號無關，不套用暫停規則。
+		if isOpenAIStreamDeterministicClientError(payload, message) {
+			return statusCode, false
+		}
 		// The mapped 502 may hide an explicit upstream status. Check the
 		// administrator's rules against that status and the error fields first,
 		// including for failures that are not classified as transient.
