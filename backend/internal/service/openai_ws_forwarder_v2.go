@@ -679,6 +679,18 @@ readLoop:
 			MarkOpenAIUpstreamSafetyEvent(c, http.StatusOK, message, "")
 		}
 
+		// 帳號不支援語音輸入：尚未回傳任何內容時換帳號，不影響帳號健康度。
+		if !wroteDownstream && !clientDisconnected && (eventType == "error" || eventType == "response.failed") {
+			audioMessage := gjson.GetBytes(message, "error.message").String()
+			if eventType == "response.failed" {
+				audioMessage = gjson.GetBytes(message, "response.error.message").String()
+			}
+			if failoverErr := newOpenAIAudioInputUnsupportedFailover(audioMessage); failoverErr != nil {
+				lease.MarkBroken()
+				return nil, failoverErr
+			}
+		}
+
 		if httpIngress && !wroteDownstream && !clientDisconnected &&
 			(eventType == "error" || eventType == "response.failed") {
 			if failoverErr := s.openAIHTTPIngressWSStreamFailoverError(c, account, eventType, message, mappedModel, lease.HandshakeHeaders()); failoverErr != nil {

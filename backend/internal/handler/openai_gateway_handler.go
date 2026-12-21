@@ -1247,14 +1247,17 @@ func (h *OpenAIGatewayHandler) Responses(c *gin.Context) {
 					}
 					h.gatewayService.RecordOpenAIAccountSwitch()
 					selectionRecovery.excludeAccount(failedAccountIDs, account.ID, failoverErr)
-					if failoverErr.Reason == service.OpenAIVideoReadToolUnsupportedReason {
+					// 能力不符（video_read 工具、語音輸入）只換帳號，不占切換次數。
+					if failoverErr.Reason == service.OpenAIVideoReadToolUnsupportedReason ||
+						failoverErr.Reason == service.OpenAIAudioInputUnsupportedReason {
 						videoCompatSkipCount++
 						if videoCompatSkipCount > maxVideoCompatSkips {
 							h.handleFailoverExhausted(c, lastFailoverErr, streamStarted)
 							return
 						}
-						reqLog.Debug("openai.account_skipped_video_tool_unsupported",
+						reqLog.Debug("openai.account_skipped_capability_unsupported",
 							zap.Int64("account_id", account.ID),
+							zap.String("reason", string(failoverErr.Reason)),
 							zap.Int("compat_skip_count", videoCompatSkipCount),
 						)
 						continue
@@ -4368,6 +4371,11 @@ func (h *OpenAIGatewayHandler) handleFailoverExhausted(c *gin.Context, failoverE
 		service.MarkOpsClientBusinessLimited(c, service.OpsClientBusinessLimitedReasonLocalModelConfiguration)
 		service.SetOpsUpstreamError(c, status, message, "")
 		h.handleStreamingAwareError(c, status, "invalid_request_error", message, streamStarted)
+		return
+	}
+	if failoverErr.Reason == service.OpenAIAudioInputUnsupportedReason {
+		service.SetOpsUpstreamError(c, failoverErr.ClientStatusCode, failoverErr.ClientMessage, "")
+		h.handleStreamingAwareError(c, failoverErr.ClientStatusCode, "invalid_request_error", failoverErr.ClientMessage, streamStarted)
 		return
 	}
 	applyRateLimitRetryAfter(c, failoverErr, h.cfg)

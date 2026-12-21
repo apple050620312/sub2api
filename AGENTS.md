@@ -3,6 +3,7 @@
 ## 開發歷程
 
 - `main` 已同步原上游 `Wei-Shaw/sub2api` 的 `v0.2.30`，同步提交為 `439398e`。
+- 2026-12-21 再同步上游 `v0.2.31`（含 graceful reload）；fork 的背景服務停止步驟接在 `provideAppLifecycle` 的 `backgroundSteps`。
 - 同步前的版本保存在 `backup-pre-v0.2.30-20261218`，並已推送到 fork。
 - fork 的服務中心功能集中在 `/service-center` 與 `/admin/service-center`；管理員服務管理頁包含 5 小時用量、帳號／Discord／引導配置、訂閱管理與外觀設定。
 - 舊的 Discord 重置監測已從產品介面與啟動流程移除，歷史資料表與舊服務檔案只作為資料相容紀錄，不要重新接回。使用者已於 2026-12-20 要求以 Telegram 頻道重新推出自動重置：新版為 `CodexResetWatchService`，讀取 `willcodexreset`、`codex_resets`、`aisenteylab`、`codexresetalerts` 四個頻道（各 10 分鐘一次、彼此錯開），至少 2 個頻道確認直接用量重置才建立延遲執行、可取消的預約重置（見 `docs/subscription-reset-schedules.md`）；重置卡與預告不觸發，判斷不使用模型。

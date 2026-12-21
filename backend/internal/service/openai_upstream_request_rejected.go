@@ -6,8 +6,8 @@ import (
 )
 
 // OpenAIUpstreamRequestRejectedError reports that the upstream refused the
-// request content itself (an invalid_request error event such as oversized or
-// unsupported audio input). The account is healthy and another account would
+// request content itself (an invalid_request error event such as oversized audio
+// input). The account is healthy and another account would
 // reject the same body, so callers must relay the reason to the client and must
 // not fail over or count it against the account.
 type OpenAIUpstreamRequestRejectedError struct {
