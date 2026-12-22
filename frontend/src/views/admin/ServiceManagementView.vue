@@ -41,7 +41,7 @@
           <section class="grid gap-5 sm:grid-cols-2 xl:grid-cols-4">
             <div v-for="metric in metrics" :key="metric.label" class="rounded-lg border border-gray-200 bg-white p-5 dark:border-dark-700 dark:bg-dark-800">
               <p class="text-xs text-gray-500 dark:text-gray-400">{{ metric.label }}</p>
-              <p class="mt-2 text-2xl font-bold text-gray-900 dark:text-white">{{ metric.value }}</p>
+              <p :class="metric.compact ? 'text-lg' : 'text-2xl'" class="mt-2 font-bold text-gray-900 dark:text-white">{{ metric.value }}</p>
             </div>
           </section>
 
@@ -146,7 +146,7 @@
           <DataTable :columns="subscriptionColumns" :data="subscriptions" :loading="subscriptionsLoading" row-key="id" :actions-count="1">
             <template #cell-user="{ row }">{{ row.user?.email || `#${row.user_id}` }}</template>
             <template #cell-group="{ row }">{{ row.group?.name || `#${row.group_id}` }}</template>
-            <template #cell-status="{ row }"><StatusBadge :status="row.status" :label="row.status" /></template>
+            <template #cell-status="{ row }"><StatusBadge :status="row.status" :label="subscriptionStatusLabel(row.status)" /></template>
             <template #cell-actions="{ row }"><button v-if="row.status === 'active' || row.status === 'expired'" class="btn btn-secondary btn-sm" :data-test="`switch-group-${row.id}`" @click="openSwitchGroup(row)">{{ t('admin.subscriptions.switchGroup.action') }}</button></template>
           </DataTable>
           <Pagination v-if="subscriptionTotal > 0" :page="subscriptionPage" :page-size="subscriptionPageSize" :total="subscriptionTotal" :show-page-size-selector="false" @update:page="changeSubscriptionPage" />
@@ -372,9 +372,12 @@ const metrics = computed(() => overview.value ? [
   { label: t('admin.pressure5hPage.enforcement'), value: t(`admin.pressure5hPage.${overview.value.pool.peak_active && overview.value.pool.data_available && !overview.value.pool.stale ? 'on' : 'off'}`) },
   { label: t('admin.pressure5hPage.recoveringNextHour'), value: overview.value.pool.capacity_recovering_next_hour.toFixed(2) },
   { label: t('admin.pressure5hPage.excludedAccounts'), value: overview.value.pool.excluded_account_count },
-  { label: t('admin.pressure5hPage.nextReset'), value: formatTime(overview.value.pool.next_reset_at) },
+  { label: t('admin.pressure5hPage.nextReset'), value: formatTime(overview.value.pool.next_reset_at), compact: true },
   { label: t('admin.pressure5hPage.thresholds'), value: `${(overview.value.pool.peak_threshold * 100).toFixed(0)}% / ${(overview.value.pool.normal_threshold * 100).toFixed(0)}%` },
 ] : [])
+
+const knownSubscriptionStatuses = ['active', 'expired', 'suspended', 'revoked']
+const subscriptionStatusLabel = (status: string) => knownSubscriptionStatuses.includes(status) ? t(`admin.subscriptions.status.${status}`) : status
 
 const subscriptions = ref<UserSubscription[]>([])
 const subscriptionGroups = ref<AdminGroup[]>([])

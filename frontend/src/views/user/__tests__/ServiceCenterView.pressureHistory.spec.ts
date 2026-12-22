@@ -78,6 +78,38 @@ describe('service center pressure history', () => {
     wrapper.unmount()
   })
 
+  it('colors the chart with the panel theme tokens and recolors when dark mode toggles', async () => {
+    getHistory.mockResolvedValue({
+      start: '2026-12-20T00:00:00Z', end: '2026-12-21T00:00:00Z', bucket_seconds: 300,
+      peak_threshold: 1, normal_threshold: 0.9,
+      points: [{ at: '2026-12-20T10:00:00Z', pressure: 0.42, max_pressure: 0.5, raw_pressure: 0.45, peak: false }],
+    })
+    const root = document.documentElement
+    root.style.setProperty('--design-accent', '#2e5bff')
+    root.style.setProperty('--design-line', '#e0e0df')
+    const wrapper = mountView()
+    await flushPromises()
+    try {
+      let chart = lineProps.at(-1)!
+      expect(chart.data.datasets[0].borderColor).toBe('#2e5bff')
+      expect(chart.data.datasets[0].backgroundColor).toBe('#2e5bff22')
+      expect(chart.options.scales.x.grid.color).toBe('#e0e0df')
+
+      root.style.setProperty('--design-accent', '#ededed')
+      root.style.setProperty('--design-line', '#303030')
+      root.classList.add('dark')
+      await flushPromises()
+      chart = lineProps.at(-1)!
+      expect(chart.data.datasets[0].borderColor).toBe('#ededed')
+      expect(chart.options.scales.y.grid.color).toBe('#303030')
+    } finally {
+      wrapper.unmount()
+      root.classList.remove('dark')
+      root.style.removeProperty('--design-accent')
+      root.style.removeProperty('--design-line')
+    }
+  })
+
   it('shows an empty state when there is no history in the range', async () => {
     getHistory.mockResolvedValue({ start: '', end: '', bucket_seconds: 60, peak_threshold: 1, normal_threshold: 0.9, points: [] })
     const wrapper = mountView()

@@ -100,9 +100,9 @@
               <div class="mt-5 border-t border-gray-200 pt-4 dark:border-dark-600">
                 <p class="text-sm font-medium text-gray-600 dark:text-gray-300">预计恢复</p>
                 <ul v-if="window.recovery.length" class="mt-3 grid gap-2 sm:grid-cols-2 xl:grid-cols-3">
-                  <li v-for="step in window.recovery" :key="step.at" class="flex items-center justify-between gap-3 rounded-md bg-white px-3 py-2 text-sm dark:bg-dark-800">
-                    <span class="text-gray-600 dark:text-gray-300">{{ recoveryIn(step.at) }}后</span>
-                    <span class="font-medium">可用 {{ formatPercent(step.available_percent) }}<span class="ml-1 text-xs text-emerald-600 dark:text-emerald-400">+{{ step.gained_percent.toFixed(1) }}%</span><span class="ml-1 text-xs text-gray-500">· {{ step.accounts }} 个账号重置</span></span>
+                  <li v-for="step in window.recovery" :key="step.at" class="flex flex-wrap items-baseline justify-between gap-x-3 gap-y-1 rounded-md bg-white px-3 py-2 text-sm dark:bg-dark-800">
+                    <span class="whitespace-nowrap text-gray-600 dark:text-gray-300">{{ recoveryIn(step.at) }}后</span>
+                    <span class="whitespace-nowrap font-medium">可用 {{ formatPercent(step.available_percent) }}<span class="ml-1 text-xs text-emerald-600 dark:text-emerald-400">+{{ step.gained_percent.toFixed(1) }}%</span><span class="ml-1 text-xs text-gray-500">· {{ step.accounts }} 个账号重置</span></span>
                   </li>
                 </ul>
                 <p v-else class="mt-2 text-sm text-gray-500">{{ window.available !== undefined && window.available >= 99.95 ? '全部可用，无需等待恢复' : '暂无可预测的恢复时间' }}</p>
@@ -250,7 +250,7 @@
         <div class="flex flex-wrap items-start justify-between gap-4"><div><h2 class="font-semibold">近 7 天使用者使用額度排行</h2><p class="mt-2 text-sm text-gray-500">依瀏覽器時區統計今天及前 6 天的使用紀錄，依實際扣除金額（美元）排序。</p><p v-if="ranking" class="mt-2 text-xs text-gray-500">資料時間：{{ new Date(ranking.updated_at).toLocaleString('zh-TW', { hour12: false }) }}</p></div><button class="btn btn-secondary" :disabled="rankingLoading" @click="loadRanking(ranking?.page ?? 1)">重新整理</button></div>
         <p v-if="rankingError" role="alert" class="mt-5 text-sm text-red-600">載入排行失敗，請重新整理。</p>
         <div v-if="rankingLoading && !ranking" class="flex justify-center py-12"><LoadingSpinner /></div>
-        <DataTable v-else-if="ranking" :columns="rankingColumns" :data="ranking.items" row-key="rank">
+        <DataTable v-else-if="ranking" class="mt-5" :columns="rankingColumns" :data="ranking.items" row-key="rank">
           <template #empty><p class="py-4 text-center text-sm text-gray-500">目前沒有使用紀錄。</p></template>
           <template #cell-username="{ value }">{{ value || '匿名使用者' }}</template>
           <template #cell-actual_cost="{ value }">${{ value.toFixed(4) }}</template>
@@ -614,20 +614,40 @@ const historyLabel = (value: string, history: Dynamic5hPressureHistory) => {
   return spanMs > 24 * HOUR_MS ? `${day} ${time}` : time
 }
 
+// 圖表顏色優先取面板主題的 --design-* token，未啟用自訂主題時退回 Tailwind 色；切換深淺色時重新取色。
+const chartThemeVersion = ref(0)
+let chartThemeObserver: MutationObserver | null = null
+function chartThemeColors() {
+  void chartThemeVersion.value
+  const root = document.documentElement
+  const dark = root.classList.contains('dark')
+  const style = getComputedStyle(root)
+  const token = (name: string, fallback: string) => style.getPropertyValue(name).trim() || fallback
+  return {
+    accent: token('--design-accent', '#3b82f6'),
+    faint: token('--design-faint', '#9ca3af'),
+    text: token('--design-muted', dark ? '#e5e7eb' : '#374151'),
+    grid: token('--design-line', dark ? '#374151' : '#e5e7eb'),
+  }
+}
+// 只有 #rrggbb 能直接加上透明度；其他寫法（rgb()、具名色）改用固定的淡色底。
+const translucent = (color: string) => /^#[0-9a-f]{6}$/i.test(color) ? `${color}22` : 'rgba(148, 163, 184, 0.13)'
+
 const historyChartData = computed(() => {
   const history = pressureHistory.value
   if (!history?.points?.length) return null
+  const colors = chartThemeColors()
   const percent = (value: number) => Math.round(value * 10000) / 100
   const points = history.points
   const line = (label: string, data: number[], color: string, extra: Record<string, unknown> = {}) => ({
-    label, data, borderColor: color, backgroundColor: `${color}22`, borderWidth: 2, pointRadius: 0, pointHoverRadius: 4, tension: 0.3, ...extra,
+    label, data, borderColor: color, backgroundColor: translucent(color), borderWidth: 2, pointRadius: 0, pointHoverRadius: 4, tension: 0.3, ...extra,
   })
   return {
     labels: points.map((point) => historyLabel(point.at, history)),
     datasets: [
-      line('平滑压力值', points.map((point) => percent(point.pressure)), '#3b82f6', { fill: true }),
+      line('平滑压力值', points.map((point) => percent(point.pressure)), colors.accent, { fill: true }),
       line('区间最高', points.map((point) => percent(point.max_pressure)), '#f59e0b', { borderWidth: 1 }),
-      line('即时压力值', points.map((point) => percent(point.raw_pressure)), '#9ca3af', { borderWidth: 1 }),
+      line('即时压力值', points.map((point) => percent(point.raw_pressure)), colors.faint, { borderWidth: 1 }),
       line('进入尖峰门槛', points.map(() => percent(history.peak_threshold)), '#ef4444', { borderDash: [6, 4], borderWidth: 1, tension: 0 }),
       line('退出尖峰门槛', points.map(() => percent(history.normal_threshold)), '#10b981', { borderDash: [6, 4], borderWidth: 1, tension: 0 }),
     ],
@@ -635,9 +655,7 @@ const historyChartData = computed(() => {
 })
 
 const historyChartOptions = computed(() => {
-  const dark = document.documentElement.classList.contains('dark')
-  const text = dark ? '#e5e7eb' : '#374151'
-  const grid = dark ? '#374151' : '#e5e7eb'
+  const { text, grid } = chartThemeColors()
   return {
     responsive: true,
     maintainAspectRatio: false,
@@ -653,6 +671,10 @@ const historyChartOptions = computed(() => {
   }
 })
 
-onMounted(() => { void load(); void loadSetup(); void loadPressureHistory(); if (tab.value === 'ranking') void loadRanking(1); timer = setInterval(() => void load(), 30_000) })
-onBeforeUnmount(() => { if (timer) clearInterval(timer) })
+onMounted(() => {
+  void load(); void loadSetup(); void loadPressureHistory(); if (tab.value === 'ranking') void loadRanking(1); timer = setInterval(() => void load(), 30_000)
+  chartThemeObserver = new MutationObserver(() => { chartThemeVersion.value++ })
+  chartThemeObserver.observe(document.documentElement, { attributes: true, attributeFilter: ['class', 'style'] })
+})
+onBeforeUnmount(() => { if (timer) clearInterval(timer); chartThemeObserver?.disconnect() })
 </script>

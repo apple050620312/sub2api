@@ -21,7 +21,7 @@ const groups = [
 const rows = [{ id: 42, user_id: 11, group_id: 1, status: 'active', daily_usage_usd: 12, weekly_usage_usd: 0, monthly_usage_usd: 0, group: groups[0], user: { email: 'a@example.com' } }]
 const mountView = () => mount(ServiceManagementView, { global: { stubs: {
   AppLayout: { template: '<div><slot /></div>' }, Icon: true, LoadingSpinner: true, ConfirmDialog: true, Pagination: true,
-  DataTable: { props: ['data'], template: '<div><div v-for="row in data" :key="row.id"><slot name="cell-actions" :row="row" /></div></div>' },
+  DataTable: { props: ['data'], template: '<div><div v-for="row in data" :key="row.id"><slot name="cell-status" :row="row" /><slot name="cell-actions" :row="row" /></div></div>' },
   BaseDialog: { props: ['show'], template: '<div v-if="show"><slot /><slot name="footer" /></div>' },
   Select: { props: ['modelValue', 'options'], emits: ['update:modelValue'], template: '<select :value="modelValue" @change="$emit(\'update:modelValue\', Number($event.target.value))"><option v-for="option in options" :key="option.value" :value="option.value">{{ option.label }}</option></select>' },
 } } })
@@ -46,6 +46,19 @@ describe('service management subscriptions', () => {
     await flushPromises()
     expect(api.switchGroup).toHaveBeenCalledWith(42, 7, '')
     expect(api.list).toHaveBeenCalledTimes(2)
+    wrapper.unmount()
+  })
+
+  it('shows translated subscription statuses and keeps unknown ones as-is', async () => {
+    api.list.mockResolvedValue({ items: [
+      { ...rows[0], id: 50, status: 'suspended' },
+      { ...rows[0], id: 51, status: 'legacy_state' },
+    ], total: 2 })
+    const wrapper = mountView()
+    await flushPromises()
+    expect(wrapper.text()).toContain('admin.subscriptions.status.suspended')
+    expect(wrapper.text()).not.toContain('suspended ')
+    expect(wrapper.text()).toContain('legacy_state')
     wrapper.unmount()
   })
 
