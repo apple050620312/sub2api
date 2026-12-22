@@ -257,6 +257,11 @@ describe('dedicated Dynamic 5h pages', () => {
     const text = wrapper.text()
     expect(text).toContain('admin.pressure5hPage.users')
     expect(wrapper.findAll('[role="progressbar"]')).toHaveLength(3)
+    // 欄位名稱已說明是五小時用量，進度條只顯示短標籤，手機卡片才放得下百分比。
+    const bar = wrapper.find('[role="progressbar"]')
+    expect(bar.attributes('aria-label')).toBe('admin.pressure5hPage.usage')
+    expect(bar.text()).toMatch(/^5h\d/)
+    expect(bar.text()).not.toContain('admin.pressure5hPage.usage')
     wrapper.unmount()
   })
 
