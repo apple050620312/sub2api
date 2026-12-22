@@ -265,8 +265,8 @@ html.dark :where(body) :is([class*='dark:border-primary-7'], [class*='dark:borde
   box-shadow: 0 0 0 1px var(--design-line) !important;
 }
 
-/* 帶色光暈（shadow-primary-500/30 等）不屬於平面設計。 */
-:where(body) :is([class*='shadow-primary-'], [class*='shadow-blue-'], [class*='shadow-teal-'], [class*='shadow-purple-']) {
+/* 帶色光暈（shadow-primary-500/30 等）不屬於平面設計；常與 shadow-lg 同時出現，特異度需高過上方的浮動陰影。 */
+:where(body) :is([class*='shadow-primary-'], [class*='shadow-blue-'], [class*='shadow-teal-'], [class*='shadow-purple-'])[class][class] {
   box-shadow: none !important;
 }
 
