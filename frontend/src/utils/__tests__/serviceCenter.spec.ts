@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import type { ApiKey, Group } from '@/types'
-import { serviceAccountPlanLabel, serviceKeyUnavailableReason } from '../serviceCenter'
+import { serviceAccountPlanLabel, serviceAccountStatusLabel, serviceKeyUnavailableReason } from '../serviceCenter'
 
 describe('service center identity labels', () => {
   it.each([
@@ -32,5 +32,16 @@ describe('service center existing key selection', () => {
   it('rejects the exact expiry and quota boundaries', () => {
     expect(serviceKeyUnavailableReason({ ...key, expires_at: '2026-10-19T00:00:00Z' }, groups, Date.parse('2026-10-19T00:00:00Z'))).toBe('已到期')
     expect(serviceKeyUnavailableReason({ ...key, quota: 10, quota_used: 10 }, groups)).toBe('额度已用尽')
+  })
+})
+
+describe('service account status labels', () => {
+  it.each([
+    [{ status: 'active', paused: false }, '正常'],
+    [{ status: 'error', paused: false }, '需要处理'],
+    [{ status: 'inactive', paused: false }, '已停用'],
+    [{ status: 'active', paused: true }, '已暂停'],
+  ])('labels %o as %s', (account, label) => {
+    expect(serviceAccountStatusLabel(account)).toBe(label)
   })
 })

@@ -230,7 +230,7 @@ import StatusBadge from '@/components/common/StatusBadge.vue'
 import TextArea from '@/components/common/TextArea.vue'
 import Toggle from '@/components/common/Toggle.vue'
 import { useAppStore } from '@/stores/app'
-import { serviceAccountPlanLabel } from '@/utils/serviceCenter'
+import { serviceAccountPlanLabel, serviceAccountStatusLabel } from '@/utils/serviceCenter'
 import LoadingSpinner from '@/components/common/LoadingSpinner.vue'
 import { getDynamic5hPressureConfig, getDynamic5hPressureOverview, resetDynamic5hUser, setDynamic5hPressureConfig, setDynamic5hUserPolicy } from '@/api/admin/dashboard'
 import { getPanelCustomCSS, updatePanelCustomCSS, type PanelCustomCSS, type PanelCustomCSSFile } from '@/api/admin/serviceCenter'
@@ -336,7 +336,7 @@ async function managementConfirm() { const pending = managementConfirmation.valu
 
 const managementDetailTime = (value?: string) => value ? new Date(value).toLocaleString() : '暂无'
 const managementDetailItems = computed(() => managementDetail.value ? [
-  { label: '运行状态', value: managementDetail.value.paused ? '已暂停' : managementDetail.value.status },
+  { label: '运行状态', value: serviceAccountStatusLabel(managementDetail.value) },
   { label: '调度状态', value: managementDetail.value.schedulable ? '允许调度' : '已由管理员停用' },
   { label: '并发数', value: managementDetail.value.concurrency },
   { label: '订阅分组', value: managementDetail.value.groups.join('、') || '暂未分配' },

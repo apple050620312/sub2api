@@ -170,7 +170,7 @@
             <DataTable :columns="setupAccountColumns" :data="setupOverview?.accounts || []" row-key="id" :actions-count="4">
               <template #cell-name="{ row }"><p class="font-medium">{{ row.name }}</p><p class="mt-1 text-xs text-gray-500">{{ row.email || '未提供邮箱' }}</p></template>
               <template #cell-plan_type="{ value }">{{ serviceAccountPlanLabel(value) }}</template>
-              <template #cell-status="{ row }"><StatusBadge :status="row.paused ? 'inactive' : row.status" :label="row.paused ? '已暂停' : row.status === 'active' ? '正常' : row.status === 'error' ? '需要处理' : '已停用'" /></template>
+              <template #cell-status="{ row }"><StatusBadge :status="row.paused ? 'inactive' : row.status" :label="serviceAccountStatusLabel(row)" /></template>
               <template #cell-actions="{ row }"><div class="flex flex-wrap gap-2"><button class="btn btn-secondary btn-sm" @click="setupDetail = row">详情</button><button class="btn btn-secondary btn-sm" :disabled="setupBusy" @click="openReauthorization(row)">重新授权</button><button class="btn btn-secondary btn-sm" :disabled="setupBusy || (!row.paused && row.status !== 'active')" @click="askAccountAction(row, row.paused ? 'resume' : 'pause')">{{ row.paused ? '恢复' : '暂停' }}</button><button class="btn btn-danger btn-sm" :disabled="setupBusy" @click="askAccountAction(row, 'delete')">删除</button></div></template>
             </DataTable>
             <p class="mt-4 text-sm leading-6 text-gray-500">账号接入后统一由号池调度。暂停或删除账号会重新计算自动订阅资格；恢复账号不会重置用量或延长原有效期。</p>
@@ -289,7 +289,7 @@ import type { ApiKey, Group, Dynamic5hRecoveryStep, Dynamic5hUserStatus } from '
 import { buildGatewayUrl } from '@/api/client'
 import { keysAPI } from '@/api/keys'
 import { userGroupsAPI } from '@/api/groups'
-import { serviceAccountPlanLabel, serviceKeyUnavailableReason } from '@/utils/serviceCenter'
+import { serviceAccountPlanLabel, serviceAccountStatusLabel, serviceKeyUnavailableReason } from '@/utils/serviceCenter'
 import { buildCcSwitchImportDeeplink, CC_SWITCH_USAGE_SCRIPT } from '@/utils/ccswitchImport'
 
 const { t } = useI18n()
@@ -475,7 +475,7 @@ async function createKey() {
 
 const detailTime = (value?: string) => value ? new Date(value).toLocaleString() : '暂无'
 const setupDetails = computed(() => setupDetail.value ? [
-  { label: '运行状态', value: setupDetail.value.paused ? '已暂停' : setupDetail.value.status },
+  { label: '运行状态', value: serviceAccountStatusLabel(setupDetail.value) },
   { label: '调度状态', value: setupDetail.value.schedulable ? '允许调度' : '已由管理员停用' },
   { label: '并发数', value: setupDetail.value.concurrency },
   { label: '订阅分组', value: setupDetail.value.groups.join('、') || '暂未分配' },

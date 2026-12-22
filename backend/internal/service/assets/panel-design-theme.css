@@ -692,10 +692,12 @@ html.dark :where(body) .bg-gray-900.rounded-full[class~='dark:bg-gray-800'] {
   color: var(--design-accent-text) !important;
 }
 
+/* 浮標本身已有 1px 邊框，不再疊一圈 ring；圓角與內距（p-1.5）相加，和內層按鈕同心。 */
 .settings-save-dock, html.dark .settings-save-dock {
   background: var(--design-raised) !important;
   border-color: var(--design-line) !important;
-  box-shadow: 0 0 0 1px var(--design-line), var(--design-shadow) !important;
+  border-radius: calc(var(--design-control-radius) + 6px) !important;
+  box-shadow: var(--design-shadow) !important;
   backdrop-filter: none !important;
 }
 
