@@ -191,7 +191,7 @@
           </div>
           <div v-if="selectedCssFile" class="space-y-4 border-t border-gray-100 pt-5 dark:border-dark-700">
             <Input id="panel-custom-css-name" v-model="selectedCssFile.name" :label="t('serviceCenter.appearance.fileName')" />
-            <TextArea id="panel-custom-css-editor" v-model="selectedCssFile.css" :label="t('serviceCenter.appearance.editor')" :rows="18" placeholder="/* CSS */" />
+            <TextArea id="panel-custom-css-editor" v-model="selectedCssFile.css" class="[&_textarea]:font-mono [&_textarea]:text-xs [&_textarea]:leading-5" spellcheck="false" :label="t('serviceCenter.appearance.editor')" :rows="18" placeholder="/* CSS */" />
           </div>
           <p class="text-sm text-gray-500">{{ t('serviceCenter.appearance.limit') }}</p>
           <div class="flex flex-wrap gap-2">

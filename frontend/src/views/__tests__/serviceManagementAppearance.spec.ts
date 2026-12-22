@@ -47,6 +47,14 @@ describe('service management appearance', () => {
     wrapper.unmount()
   })
 
+  it('edits stylesheets in a monospace font so CSS like --token stays readable', async () => {
+    const wrapper = mountView()
+    await flushPromises()
+    const editor = wrapper.get('#panel-custom-css-editor')
+    expect(editor.element.closest('[class*="[&_textarea]:font-mono"]')).not.toBeNull()
+    wrapper.unmount()
+  })
+
   it('asks before refreshing an unsaved stylesheet', async () => {
     const wrapper = mountView()
     await flushPromises()
