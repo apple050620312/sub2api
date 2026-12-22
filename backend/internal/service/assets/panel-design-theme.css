@@ -443,13 +443,13 @@ html.dark :where(body) .card > [class~='bg-gradient-to-br'][class*='from-primary
   background-color: var(--design-hover) !important;
 }
 
-/* 寫死藍色的實心按鈕（儀表板指標切換、公告「全部已讀」）改用強調色；其他藍色屬於語意色，不更動。 */
-:where(body) button.bg-blue-600.text-white {
+/* 寫死藍色的實心按鈕（儀表板指標切換、公告「全部已讀」、運維監控時間切換）改用強調色；其他藍色屬於語意色，不更動。 */
+:where(body) button:is(.bg-blue-500, .bg-blue-600).text-white {
   background-color: var(--design-accent) !important;
   color: var(--design-action-text) !important;
 }
 
-:where(body) button.bg-blue-600.text-white:hover:not(:disabled) {
+:where(body) button:is(.bg-blue-500, .bg-blue-600).text-white:hover:not(:disabled) {
   filter: brightness(0.91);
 }
 

@@ -32,6 +32,7 @@ var previousBuiltInPanelCSSHashes = map[string]bool{
 	"6ab3045ecfc3a1fdc340c4160ff8d509b0f4ed13d40e8e7ddf63ee5d8d913499": true, // v10
 	"e705e73a071af3d17eaf1ee531e59229ee89214b8de415beb314aa6e76f55466": true, // v11
 	"1d0c7edace1efecbcb7124062784a79ba2b1055de0f6dae9605e78bed98b2e4c": true, // v12
+	"4b3bb69288de2fc1ba8671ffddf60b955e47c15ddcf08054e24ce10de5f717d0": true, // v13
 }
 
 //go:embed assets/panel-design-theme.css
