@@ -340,7 +340,8 @@ main h2, main h3 {
   font-weight: 600 !important;
 }
 
-.page-description {
+/* 以 @apply 寫入的元件 class 不會出現在 class 屬性上，需要直接指定（否則深色模式會留下偏藍的灰）。 */
+.page-description, .stat-label, .empty-state-description {
   color: var(--design-muted) !important;
 }
 
