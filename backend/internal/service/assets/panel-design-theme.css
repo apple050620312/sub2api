@@ -443,6 +443,16 @@ html.dark :where(body) .card > [class~='bg-gradient-to-br'][class*='from-primary
   background-color: var(--design-hover) !important;
 }
 
+/* 寫死藍色的實心按鈕（儀表板指標切換、公告「全部已讀」）改用強調色；其他藍色屬於語意色，不更動。 */
+:where(body) button.bg-blue-600.text-white {
+  background-color: var(--design-accent) !important;
+  color: var(--design-action-text) !important;
+}
+
+:where(body) button.bg-blue-600.text-white:hover:not(:disabled) {
+  filter: brightness(0.91);
+}
+
 /* 圖表旁的分布表格（模型、分組、端點）原本欄與欄之間沒有間距，數字會黏在一起。 */
 :where(body) [class~='max-h-48'][class~='overflow-auto'] > table.text-xs :is(th, td) + :is(th, td) {
   padding-left: 0.75rem !important;

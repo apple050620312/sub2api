@@ -39,6 +39,9 @@ var ninthBuiltInPanelCSS string
 //go:embed testdata/panel-design-theme-v10.css
 var tenthBuiltInPanelCSS string
 
+//go:embed testdata/panel-design-theme-v11.css
+var eleventhBuiltInPanelCSS string
+
 func TestPanelCustomCSSUpdatesOnlyUnchangedBuiltInTheme(t *testing.T) {
 	old := PanelCustomCSSFile{ID: builtInPanelCSSID, Name: "My theme", Enabled: true, CSS: previousBuiltInPanelCSS}
 	custom := PanelCustomCSSFile{ID: "extra", Name: "extra.css", Enabled: true, CSS: ".card { color: red }"}
@@ -100,6 +103,12 @@ func TestPanelCustomCSSUpdatesOnlyUnchangedBuiltInTheme(t *testing.T) {
 	require.Equal(t, builtInPanelCSS, upgraded.Files[0].CSS)
 	require.True(t, upgraded.Files[0].Enabled)
 	require.NotEqual(t, tenthBuiltInPanelCSS, builtInPanelCSS, "the current preset must differ from every snapshot")
+
+	old.CSS = eleventhBuiltInPanelCSS
+	upgraded = normalizePanelCustomCSS(PanelCustomCSS{Version: 2, Files: []PanelCustomCSSFile{old}})
+	require.Equal(t, builtInPanelCSS, upgraded.Files[0].CSS)
+	require.True(t, upgraded.Files[0].Enabled)
+	require.NotEqual(t, eleventhBuiltInPanelCSS, builtInPanelCSS, "the current preset must differ from every snapshot")
 
 	old.CSS += "\n/* user modification */"
 	modified := normalizePanelCustomCSS(PanelCustomCSS{Version: 2, Files: []PanelCustomCSSFile{old}})
