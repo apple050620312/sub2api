@@ -618,6 +618,21 @@ header [class~='bg-purple-50'][class*='hover:bg-purple-'] :is(.text-purple-600, 
   -webkit-text-fill-color: currentColor;
 }
 
+/* 首頁功能卡片的圖示方塊：淺色模式的藍色漸層方塊與旁邊的強調色方塊一致。 */
+:where(body) .group > [class~='from-blue-500'][class~='group-hover:scale-110'] {
+  background: var(--design-accent) !important;
+}
+
+/* 深色模式的強調色是白色，會和藍、紫方塊並列成三種顏色，統一改為中性方塊。 */
+html.dark :where(body) .group > [class~='bg-gradient-to-br'][class~='group-hover:scale-110'] {
+  background: var(--design-hover) !important;
+  box-shadow: inset 0 0 0 1px var(--design-line) !important;
+}
+
+html.dark :where(body) .group > [class~='bg-gradient-to-br'][class~='group-hover:scale-110'] > * {
+  color: var(--design-text) !important;
+}
+
 /* 首頁的深色膠囊按鈕：深色模式改用強調色，避免和背景融在一起。 */
 html.dark :where(body) .bg-gray-900.rounded-full[class~='dark:bg-gray-800'] {
   background-color: var(--design-accent) !important;
