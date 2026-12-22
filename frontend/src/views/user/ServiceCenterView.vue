@@ -63,9 +63,9 @@
               <div><h2 class="font-semibold text-gray-900 dark:text-white">压力值与容量</h2><p class="mt-2 text-sm leading-6 text-gray-500">压力决定是否进入尖峰，不改变你的已消费金额。容量以一支账号的完整窗口为 1 个账号等值。</p></div>
               <span class="rounded-full bg-gray-50 px-3 py-1 text-sm dark:bg-dark-700">{{ pressureState }}</span>
             </div>
-            <div class="grid gap-5 sm:grid-cols-2 xl:grid-cols-3">
-              <div v-for="metric in pressureMetrics" :key="metric.label" class="rounded-lg bg-gray-50 p-5 dark:bg-dark-700/50">
-                <p class="text-xs text-gray-500">{{ metric.label }}</p><p class="mt-2 text-lg font-semibold text-gray-900 dark:text-white">{{ metric.value }}</p>
+            <div class="grid grid-cols-2 gap-3 sm:gap-5 xl:grid-cols-3">
+              <div v-for="metric in pressureMetrics" :key="metric.label" class="min-w-0 rounded-lg bg-gray-50 p-4 dark:bg-dark-700/50 sm:p-5">
+                <p class="text-xs text-gray-500">{{ metric.label }}</p><p class="mt-2 break-words text-base font-semibold text-gray-900 dark:text-white sm:text-lg">{{ metric.value }}</p>
               </div>
             </div>
           </section>

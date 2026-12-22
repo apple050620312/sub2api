@@ -38,22 +38,23 @@
         </section>
         <div v-if="!overview.pool.enabled" class="rounded-lg border border-gray-200 bg-white p-5 text-sm text-gray-600 dark:border-dark-700 dark:bg-dark-800 dark:text-gray-300">{{ t('admin.pressure5hPage.disabled') }}</div>
         <div v-else class="space-y-8">
-          <section class="grid gap-5 sm:grid-cols-2 xl:grid-cols-4">
-            <div v-for="metric in metrics" :key="metric.label" class="rounded-lg border border-gray-200 bg-white p-5 dark:border-dark-700 dark:bg-dark-800">
+          <section class="grid grid-cols-2 gap-3 sm:gap-5 xl:grid-cols-4">
+            <div v-for="metric in metrics" :key="metric.label" class="min-w-0 rounded-lg border border-gray-200 bg-white p-4 dark:border-dark-700 dark:bg-dark-800 sm:p-5">
               <p class="text-xs text-gray-500 dark:text-gray-400">{{ metric.label }}</p>
-              <p :class="metric.compact ? 'text-lg' : 'text-2xl'" class="mt-2 font-bold text-gray-900 dark:text-white">{{ metric.value }}</p>
+              <p :class="metric.compact ? 'text-base sm:text-lg' : 'text-xl sm:text-2xl'" class="mt-2 break-words font-bold text-gray-900 dark:text-white">{{ metric.value }}</p>
             </div>
           </section>
 
           <section class="card">
             <div class="border-b border-gray-100 p-6 dark:border-dark-700"><h2 class="font-semibold">{{ t('admin.pressure5hPage.users') }}</h2><p class="mt-2 text-sm text-gray-500">五小时额度为有效订阅七天美元额度的 15%。非尖峰不额外限流。</p></div>
-            <DataTable :columns="columns" :data="overview.users" row-key="user_id" :actions-count="2">
+            <!-- 手機版 DataTable 會改成帶框卡片，卡片外層沒有內距時要補上，避免和外框重疊。 -->
+            <div class="p-4 md:p-0"><DataTable :columns="columns" :data="overview.users" row-key="user_id" :actions-count="2">
               <template #cell-email="{ row }"><p class="whitespace-nowrap font-medium">{{ row.email || '已删除用户' }}</p><span class="mt-1 inline-block text-xs text-gray-500">{{ t(`admin.pressure5hPage.${row.active ? 'active' : 'inactive'}`) }}</span></template>
               <template #cell-usage="{ row }"><div class="w-64 max-w-full"><div role="progressbar" :aria-label="t('admin.pressure5hPage.usage')" aria-valuemin="0" aria-valuemax="100" :aria-valuenow="Math.min(Math.max(row.usage_percent, 0), 100)" :aria-valuetext="`${row.usage_percent.toFixed(1)}%`"><UsageProgressBar :label="t('admin.pressure5hPage.usage')" :utilization="row.usage_percent" color="emerald" label-width="auto" size="large" /></div><p class="mt-2 text-sm text-gray-500">{{ money(row.usage_usd) }} / {{ money(row.limit_usd) }}</p></div></template>
               <template #cell-remaining_percent="{ value }">{{ value.toFixed(1) }}%</template>
               <template #cell-recover_at="{ value }"><span class="whitespace-nowrap">{{ formatTime(value) }}</span></template>
               <template #cell-actions="{ row }"><div class="flex flex-wrap gap-2"><button class="btn btn-secondary btn-sm" :disabled="saving" :aria-pressed="row.exempt" @click="askAction(row, 'exempt')">{{ row.exempt ? '取消豁免' : '豁免限流' }}</button><button class="btn btn-secondary btn-sm" :disabled="saving" @click="askAction(row, 'reset')">重置用量</button></div></template>
-            </DataTable>
+            </DataTable></div>
           </section>
 
 
@@ -73,14 +74,14 @@
         <button class="btn btn-secondary" :disabled="managementLoading" @click="managementLoad">刷新</button>
       </div>
       <div class="p-6"><input v-model="managementSearch" class="input w-full sm:max-w-md" aria-label="搜索用户或账号" placeholder="搜索用户邮箱、Discord 或 GPT 账号名称" /></div>
-      <DataTable :columns="managementUserColumns" :data="managementFilteredUsers" :loading="managementLoading" row-key="user_id" :actions-count="2">
+      <div class="p-4 md:p-0"><DataTable :columns="managementUserColumns" :data="managementFilteredUsers" :loading="managementLoading" row-key="user_id" :actions-count="2">
         <template #cell-email="{ row }"><p class="font-medium">{{ row.email }}</p><p class="mt-1 text-xs text-gray-500">{{ row.username || '未设置用户名' }}</p></template>
         <template #cell-discord="{ row }">{{ row.discord?.discord_username || '未绑定' }}</template>
         <template #cell-accounts="{ row }"><div v-if="row.accounts.length" class="space-y-3"><div v-for="account in row.accounts" :key="account.id" class="flex flex-wrap items-center gap-3"><button class="text-left text-primary-600 hover:underline" @click="managementDetail = account"><span class="block">{{ account.name }}</span><span class="mt-1 block text-xs text-gray-500">{{ account.email || '未提供邮箱' }} · {{ serviceAccountPlanLabel(account.plan_type) }}</span></button><button class="btn btn-secondary btn-sm" :disabled="managementBusy" :aria-label="`解绑 ${row.email} 的 ${account.name}`" @click="managementAskUnbind(row, account)">解绑</button></div></div><span v-else class="text-gray-400">暂无账号</span></template>
         <template #cell-account_units="{ row }"><p class="whitespace-nowrap">{{ row.account_units }} 个 Plus 等值</p><p class="mt-1 text-xs text-gray-500">{{ managementAssignedGroupName(row.account_units) }}</p></template>
         <template #cell-subscriptions="{ row }"><div v-if="row.subscriptions?.length" class="space-y-1"><p v-for="subscription in row.subscriptions" :key="`${subscription.group_name}-${subscription.expires_at}`">{{ subscription.group_name }} · {{ subscription.status }} · {{ new Date(subscription.expires_at).toLocaleDateString() }}</p></div><span v-else class="text-gray-400">无自动订阅</span></template>
         <template #cell-actions="{ row }"><div class="flex flex-wrap gap-2"><button class="btn btn-secondary btn-sm" @click="managementOpenAssignment(row, 'account')">分配账号</button><button class="btn btn-secondary btn-sm" @click="managementOpenAssignment(row, 'discord')">绑定 Discord</button></div></template>
-      </DataTable>
+      </DataTable></div>
     </section>
     <section v-show="tab === 'discord' || tab === 'onboarding'" class="card p-6">
       <div class="mb-6 flex flex-wrap items-start justify-between gap-4"><div><h2 class="text-lg font-semibold">服务配置</h2><p class="mt-1 text-sm text-gray-500">配置 Discord、新手接入流程和自动订阅。保存后会重新核对账号资格。</p></div><button class="btn btn-primary" :disabled="managementBusy || managementLoading" @click="managementSave">{{ managementBusy ? '处理中…' : '保存配置' }}</button></div>
@@ -143,12 +144,12 @@
             <div><h2 class="text-lg font-semibold">{{ t('serviceCenter.subscriptions.title') }}</h2><p class="mt-1 text-sm text-gray-500">{{ t('serviceCenter.subscriptions.description') }}</p></div>
             <div class="flex w-full flex-wrap items-center gap-3 sm:w-auto"><button type="button" class="btn btn-secondary" data-test="open-reset-schedule" @click="showResetScheduleDialog = true">{{ t('admin.subscriptions.resetSchedule.button') }}</button><button type="button" class="btn btn-secondary" data-test="open-reset-watch" @click="showResetWatchDialog = true">{{ t('admin.subscriptions.resetWatch.button') }}</button><div class="w-full sm:w-72"><Select v-model="subscriptionUserId" :options="subscriptionUserOptions" remote clearable :loading="userSearching" :placeholder="t('serviceCenter.subscriptions.searchUser')" :aria-label="t('serviceCenter.subscriptions.searchUser')" @search="searchSubscriptionUsers" @update:model-value="changeSubscriptionUser" /></div></div>
           </div>
-          <DataTable :columns="subscriptionColumns" :data="subscriptions" :loading="subscriptionsLoading" row-key="id" :actions-count="1">
+          <div class="p-4 md:p-0"><DataTable :columns="subscriptionColumns" :data="subscriptions" :loading="subscriptionsLoading" row-key="id" :actions-count="1">
             <template #cell-user="{ row }">{{ row.user?.email || `#${row.user_id}` }}</template>
             <template #cell-group="{ row }">{{ row.group?.name || `#${row.group_id}` }}</template>
             <template #cell-status="{ row }"><StatusBadge :status="row.status" :label="subscriptionStatusLabel(row.status)" /></template>
             <template #cell-actions="{ row }"><button v-if="row.status === 'active' || row.status === 'expired'" class="btn btn-secondary btn-sm" :data-test="`switch-group-${row.id}`" @click="openSwitchGroup(row)">{{ t('admin.subscriptions.switchGroup.action') }}</button></template>
-          </DataTable>
+          </DataTable></div>
           <Pagination v-if="subscriptionTotal > 0" :page="subscriptionPage" :page-size="subscriptionPageSize" :total="subscriptionTotal" :show-page-size-selector="false" @update:page="changeSubscriptionPage" />
         </div>
         <SubscriptionResetScheduleDialog :show="showResetScheduleDialog" @close="showResetScheduleDialog = false" />
