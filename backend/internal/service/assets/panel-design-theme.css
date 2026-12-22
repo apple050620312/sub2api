@@ -426,6 +426,29 @@ main h2, main h3 {
   background-color: color-mix(in srgb, var(--design-action-text) 14%, transparent) !important;
 }
 
+/* 卡片內整塊的強調色橫幅（例如兌換頁的餘額卡）：深色模式的強調色接近白色，大面積亮塊太刺眼，改回卡片底色。 */
+html.dark :where(body) .card > [class~='bg-gradient-to-br'][class*='from-primary-'] {
+  background-color: var(--design-raised) !important;
+}
+
+html.dark :where(body) .card > [class~='bg-gradient-to-br'][class*='from-primary-'] .text-white {
+  color: var(--design-text) !important;
+}
+
+html.dark :where(body) .card > [class~='bg-gradient-to-br'][class*='from-primary-'] :is(.text-primary-100, .text-primary-200) {
+  color: var(--design-muted) !important;
+}
+
+html.dark :where(body) .card > [class~='bg-gradient-to-br'][class*='from-primary-'] :is(.bg-white\/10, .bg-white\/20, .bg-white\/30) {
+  background-color: var(--design-hover) !important;
+}
+
+/* 強調色資訊框裡的內文（段落、清單）用次要文字色，只讓標題、連結與圖示帶強調色。 */
+:where(body) :is(p, ul, ol, li).text-primary-700,
+html.dark :where(body) :is(p, ul, ol, li):is([class~='dark:text-primary-300'], [class~='dark:text-primary-400']) {
+  color: var(--design-secondary) !important;
+}
+
 .btn-secondary {
   background: var(--design-raised) !important;
   border-color: var(--design-line) !important;
