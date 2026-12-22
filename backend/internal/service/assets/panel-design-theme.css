@@ -345,6 +345,12 @@ main h2, main h3 {
   color: var(--design-muted) !important;
 }
 
+/* 行內程式碼（API 金鑰、代理位址）原本是青綠字配深藍底。 */
+.code {
+  background-color: var(--design-hover) !important;
+  color: var(--design-text) !important;
+}
+
 .sidebar-link, .input-label, .input-hint {
   color: var(--design-secondary) !important;
 }
