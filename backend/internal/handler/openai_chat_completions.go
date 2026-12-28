@@ -228,7 +228,7 @@ func (h *OpenAIGatewayHandler) ChatCompletions(c *gin.Context) {
 				zap.Error(openAICompatibleSelectionErrorForLog(err, requestPlatform)),
 				zap.Int("excluded_account_count", len(failedAccountIDs)),
 			)
-			if selectionRecovery.next(c, failedAccountIDs, lastFailoverErr, reqLog) {
+			if selectionPoolHasUntriedAccount(err, failedAccountIDs) && selectionRecovery.next(c, failedAccountIDs, lastFailoverErr, reqLog) {
 				continue
 			}
 			if len(failedAccountIDs) == 0 {

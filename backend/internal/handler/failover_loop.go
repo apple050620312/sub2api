@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"net/http"
+	"strconv"
 	"strings"
 	"time"
 
@@ -19,6 +20,35 @@ import (
 // GatewayService 隐式实现此接口。
 type TempUnscheduler interface {
 	TempUnscheduleRetryableError(ctx context.Context, accountID int64, failoverErr *service.UpstreamFailoverError)
+}
+
+// selectionPoolHasUntriedAccount reports whether a failed selection still has
+// an account outside the current exclusion set. Pool recovery may reopen
+// transiently failed accounts only after every account in a multi-account pool
+// has been tried. Reopening the sole account would replay the same upstream
+// request and append a second response to a stream that should terminate with
+// an SSE error.
+func selectionPoolHasUntriedAccount(err error, failedAccountIDs map[int64]struct{}) bool {
+	if err == nil {
+		return false
+	}
+	details := err.Error()
+	const marker = "pool="
+	start := strings.Index(details, marker)
+	if start < 0 {
+		// Preserve recovery for legacy errors without diagnostics.
+		return true
+	}
+	start += len(marker)
+	end := start
+	for end < len(details) && details[end] >= '0' && details[end] <= '9' {
+		end++
+	}
+	poolSize, parseErr := strconv.Atoi(details[start:end])
+	if parseErr != nil {
+		return true
+	}
+	return poolSize > len(failedAccountIDs)
 }
 
 // FailoverAction 表示 failover 错误处理后的下一步动作
