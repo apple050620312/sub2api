@@ -62,14 +62,16 @@ describe('service center pressure history', () => {
     const wrapper = mountView()
     await flushPromises()
 
-    expect(getHistory).toHaveBeenCalledTimes(1)
-    const [start, end] = getHistory.mock.calls[0]!
-    const span = new Date(end).getTime() - new Date(start).getTime()
-    expect(span).toBeGreaterThan(23.9 * 3600000)
-    expect(span).toBeLessThanOrEqual(24 * 3600000 + 1000)
+    // 压力历史与号池用量历史共用同一个 API，默认都读取最近 24 小时。
+    expect(getHistory).toHaveBeenCalled()
+    for (const [start, end] of getHistory.mock.calls) {
+      const span = new Date(end).getTime() - new Date(start).getTime()
+      expect(span).toBeGreaterThan(23.9 * 3600000)
+      expect(span).toBeLessThanOrEqual(24 * 3600000 + 1000)
+    }
 
     expect(wrapper.find('[data-testid="pressure-history"]').exists()).toBe(true)
-    const chart = lineProps.at(-1)!
+    const chart = lineProps.filter((props: any) => props.data.datasets[0]?.label === '平滑压力值').at(-1)!
     const labels = chart.data.datasets.map((dataset: any) => dataset.label)
     expect(labels).toEqual(['平滑压力值', '区间最高', '即时压力值', '进入尖峰门槛', '退出尖峰门槛'])
     expect(chart.data.datasets[0].data).toEqual([42, 110])

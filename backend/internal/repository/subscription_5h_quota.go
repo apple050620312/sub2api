@@ -8,7 +8,13 @@ import (
 	"github.com/Wei-Shaw/sub2api/internal/service"
 )
 
-func (r *dynamic5hPolicyRepository) ReadSubscription5hQuota(ctx context.Context, userID int64, now time.Time) (service.Subscription5hQuota, error) {
+// ReadSubscription5hQuota 读取周额度与最近 5 小时用量。RecoverAt 依个人上限计算：
+// GREATEST(周额度 × 比例, LEAST(保底金额, 周额度))，比例 <= 0 时为 15%（与
+// service.subscription5hLimitUSD 一致）。
+func (r *dynamic5hPolicyRepository) ReadSubscription5hQuota(ctx context.Context, userID int64, now time.Time, limitRatio float64) (service.Subscription5hQuota, error) {
+	if limitRatio <= 0 {
+		limitRatio = service.Subscription5hDefaultRatio
+	}
 	var result service.Subscription5hQuota
 	var recoverAt, lastUsedAt sql.NullTime
 	err := r.db.QueryRowContext(ctx, `WITH weekly AS (
@@ -17,6 +23,8 @@ func (r *dynamic5hPolicyRepository) ReadSubscription5hQuota(ctx context.Context,
   WHERE s.user_id=$1 AND s.status='active' AND s.starts_at<=$2 AND s.expires_at>$2
     AND s.deleted_at IS NULL AND g.deleted_at IS NULL AND g.status='active'
     AND g.subscription_type='subscription' AND g.weekly_limit_usd>0
+), lim AS (
+  SELECT GREATEST(amount::double precision*$3::double precision, LEAST($4::double precision, amount::double precision)) AS amount FROM weekly
 ), spending AS (
   SELECT created_at, SUM(GREATEST(actual_cost, 0)) AS amount
   FROM usage_logs
@@ -33,10 +41,10 @@ func (r *dynamic5hPolicyRepository) ReadSubscription5hQuota(ctx context.Context,
 )
 SELECT (SELECT amount FROM weekly), COALESCE(MAX(total), 0),
   MIN(created_at + INTERVAL '5 hours') FILTER (
-    WHERE total < (SELECT amount FROM weekly)*0.15
-       OR total-expired < (SELECT amount FROM weekly)*0.15),
+    WHERE total < (SELECT amount FROM lim)
+       OR total-expired < (SELECT amount FROM lim)),
   MAX(created_at)
-FROM rolling`, userID, now).Scan(&result.WeeklyLimitUSD, &result.UsageUSD, &recoverAt, &lastUsedAt)
+FROM rolling`, userID, now, limitRatio, service.Subscription5hFloorUSD).Scan(&result.WeeklyLimitUSD, &result.UsageUSD, &recoverAt, &lastUsedAt)
 	if recoverAt.Valid {
 		result.RecoverAt = &recoverAt.Time
 	}

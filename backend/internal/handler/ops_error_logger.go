@@ -492,6 +492,7 @@ func markOpsRoutingCapacityLimited(c *gin.Context) {
 	if c == nil {
 		return
 	}
+	noteDynamic5hPoolExhaustion(c)
 	c.Set(opsRoutingCapacityLimitedKey, true)
 }
 

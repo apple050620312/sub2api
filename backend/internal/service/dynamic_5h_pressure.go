@@ -52,6 +52,18 @@ type Dynamic5hPressureStatus struct {
 	NextResetAt         *time.Time `json:"next_reset_at,omitempty"`
 	PeakThreshold       float64    `json:"peak_threshold"`
 	NormalThreshold     float64    `json:"normal_threshold"`
+	// BurnMeasured 表示消耗速度来自约 30 分钟的实测用量变化，否则为推估值。
+	BurnMeasured bool `json:"burn_measured"`
+	// Saturated 表示号池已塞爆（最近 10 分钟多笔没有可用账号，或至少一半账号暂时
+	// 无法使用），此时不论压力值都维持尖峰。ExhaustionEvents 是最近 10 分钟的笔数。
+	Saturated        bool `json:"saturated"`
+	ExhaustionEvents int  `json:"exhaustion_events"`
+	// CapacityUSD 是未来 5 小时号池可提供的额度换算成的计费金额，USDPerCapacityUnit
+	// 是每用掉一个账号 5 小时窗口对应的计费金额。
+	CapacityUSD        float64 `json:"capacity_usd"`
+	USDPerCapacityUnit float64 `json:"usd_per_capacity_unit"`
+	// LimitRatio 是尖峰时个人 5 小时上限占周额度的比例；0 表示沿用固定的 15%。
+	LimitRatio float64 `json:"limit_ratio"`
 }
 
 type Dynamic5hUserStatus struct {
@@ -197,8 +209,9 @@ type Dynamic5hAdminOverview struct {
 }
 
 type dynamic5hAccountWindow struct {
-	used    float64
-	resetAt time.Time
+	accountID int64
+	used      float64
+	resetAt   time.Time
 	// blockedUntil 非零且晚于现在时，账号目前无法使用（限流、过载、暂停调度或
 	// 7 天用满），到此时间才恢复可用。
 	blockedUntil time.Time
@@ -224,9 +237,12 @@ type Dynamic5hPressureService struct {
 	settingsRepo Dynamic5hPressureSettingsRepository
 	quotaRepo    Subscription5hQuotaRepository
 	historyRepo  Dynamic5hPressureHistoryRepository
-	recorder     dynamic5hHistoryRecorder
-	cache        Dynamic5hPressureCache
-	cfg          config.Dynamic5hPressureConfig
+	// accountHistoryRepo 保存各账号的用量历史，用于实测消耗速度与每窗口金额。
+	accountHistoryRepo Dynamic5hAccountQuotaHistoryRepository
+	exhaustion         *dynamic5hExhaustionLog
+	recorder           dynamic5hHistoryRecorder
+	cache              Dynamic5hPressureCache
+	cfg                config.Dynamic5hPressureConfig
 
 	mu                 sync.RWMutex
 	status             Dynamic5hPressureStatus
@@ -243,6 +259,7 @@ type Dynamic5hPressureService struct {
 	peakThreshold      float64
 	normalThreshold    float64
 	metrics            dynamic5hMetrics
+	lastUSDPerUnit     float64
 }
 
 func NewDynamic5hPressureService(accountRepo AccountRepository, cache Dynamic5hPressureCache, cfg *config.Config, userRepo ...UserRepository) *Dynamic5hPressureService {
@@ -270,6 +287,7 @@ func ProvideDynamic5hPressureService(accountRepo AccountRepository, cache Dynami
 	}
 	svc.quotaRepo, _ = policyRepo.(Subscription5hQuotaRepository)
 	svc.historyRepo, _ = policyRepo.(Dynamic5hPressureHistoryRepository)
+	svc.accountHistoryRepo, _ = policyRepo.(Dynamic5hAccountQuotaHistoryRepository)
 	svc.StartHistoryRecorder()
 	return svc
 }
@@ -436,6 +454,7 @@ func (s *Dynamic5hPressureService) Refresh(ctx context.Context) (Dynamic5hPressu
 		if !ok {
 			continue
 		}
+		w.accountID = accounts[i].ID
 		windows = append(windows, w)
 		if w.blockedUntil.After(now) {
 			blockedCount++
@@ -450,7 +469,8 @@ func (s *Dynamic5hPressureService) Refresh(ctx context.Context) (Dynamic5hPressu
 			}
 		}
 	}
-	raw, remaining, burnPerHour, projected := calculateDynamic5hPressure(windows, now)
+	measuredRates := s.dynamic5hMeasuredBurnRates(ctx, windows, now)
+	raw, remaining, burnPerHour, projected := calculateDynamic5hPressureWithRates(windows, now, measuredRates)
 	previous := s.loadStatus(ctx)
 	pressure := raw
 	if previous.DataAvailable {
@@ -461,6 +481,13 @@ func (s *Dynamic5hPressureService) Refresh(ctx context.Context) (Dynamic5hPressu
 	}
 	pressure = math.Min(100, pressure)
 	state := nextDynamic5hPressureState(previous.State, pressure, len(windows) > 0, pressureCfg)
+	exhaustionEvents := s.exhaustionLog().count(now)
+	saturated := dynamic5hPoolSaturated(exhaustionEvents, blockedCount, len(windows))
+	if saturated {
+		state = Dynamic5hPressurePeak
+	}
+	usdPerUnit := s.dynamic5hUSDPerUnit(ctx, windows, now)
+	capacityUSD := dynamic5hCapacityUnits(windows, now) * usdPerUnit
 	status := Dynamic5hPressureStatus{
 		Enabled: true, DataAvailable: len(windows) > 0,
 		Pressure: pressure, RawPressure: raw, State: state, PeakActive: state == Dynamic5hPressurePeak,
@@ -470,6 +497,9 @@ func (s *Dynamic5hPressureService) Refresh(ctx context.Context) (Dynamic5hPressu
 		CapacityRecoveringNextHour: recoveringNextHour, ExcludedAccountCount: len(accounts) - len(windows), NextResetAt: nextResetAt,
 		BlockedAccountCount: blockedCount,
 		PeakThreshold:       pressureCfg.PeakThreshold, NormalThreshold: pressureCfg.NormalThreshold,
+		BurnMeasured: measuredRates != nil, Saturated: saturated, ExhaustionEvents: exhaustionEvents,
+		CapacityUSD: capacityUSD, USDPerCapacityUnit: usdPerUnit,
+		LimitRatio: s.dynamic5hLimitRatio(ctx, capacityUSD, now),
 	}
 	s.storeStatus(ctx, status)
 	return status, nil
@@ -480,6 +510,12 @@ func (s *Dynamic5hPressureService) Refresh(ctx context.Context) (Dynamic5hPressu
 // 的额度等于它目前已用掉的部分（被暂时封锁的账号则在解除时加回）。需求只依
 // 目前可用账号的消耗速度估计。
 func calculateDynamic5hPressure(windows []dynamic5hAccountWindow, now time.Time) (pressure, remaining, burnPerHour, projected float64) {
+	return calculateDynamic5hPressureWithRates(windows, now, nil)
+}
+
+// calculateDynamic5hPressureWithRates 与 calculateDynamic5hPressure 相同，但 rates 内有
+// 实测速度的账号以实测值取代“窗口已用量 ÷ 已过时间”的推估。
+func calculateDynamic5hPressureWithRates(windows []dynamic5hAccountWindow, now time.Time, rates map[int64]float64) (pressure, remaining, burnPerHour, projected float64) {
 	horizon := dynamic5hWindow.Hours()
 	events := make([]dynamic5hRestoreEvent, 0, len(windows))
 	for _, w := range windows {
@@ -491,8 +527,12 @@ func calculateDynamic5hPressure(windows []dynamic5hAccountWindow, now time.Time)
 		// 被封锁的账号现在没有在消耗：原本的流量已转到其他账号、反映在它们的
 		// 消耗速度里。再把它过去的速度算进需求会重复计算，让恢复前的压力虚高。
 		if !w.blockedUntil.After(now) {
-			elapsed := math.Max(5.0/60.0, horizon-remainingHours)
-			burnPerHour += u / elapsed
+			if rate, ok := rates[w.accountID]; ok && w.accountID != 0 {
+				burnPerHour += rate
+			} else {
+				elapsed := math.Max(5.0/60.0, horizon-remainingHours)
+				burnPerHour += u / elapsed
+			}
 			remaining += 1 - u
 		}
 		events = append(events, dynamic5hRestoreEventsFor(w, now)...)

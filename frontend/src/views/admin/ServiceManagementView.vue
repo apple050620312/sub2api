@@ -426,6 +426,9 @@ const metrics = computed(() => overview.value ? [
   { label: t('admin.pressure5hPage.excludedAccounts'), value: overview.value.pool.excluded_account_count },
   { label: t('admin.pressure5hPage.nextReset'), value: formatTime(overview.value.pool.next_reset_at), compact: true },
   { label: t('admin.pressure5hPage.thresholds'), value: `${(overview.value.pool.peak_threshold * 100).toFixed(0)}% / ${(overview.value.pool.normal_threshold * 100).toFixed(0)}%` },
+  { label: t('admin.pressure5hPage.saturated'), value: overview.value.pool.saturated ? t('admin.pressure5hPage.saturatedYes', { count: overview.value.pool.exhaustion_events ?? 0 }) : t('admin.pressure5hPage.saturatedNo') },
+  { label: t('admin.pressure5hPage.capacityUsd'), value: `$${(overview.value.pool.capacity_usd ?? 0).toFixed(2)} / $${(overview.value.pool.usd_per_capacity_unit ?? 0).toFixed(2)}` },
+  { label: t('admin.pressure5hPage.limitRatio'), value: `${((overview.value.pool.limit_ratio || 0.15) * 100).toFixed(1)}%` },
 ] : [])
 
 const knownSubscriptionStatuses = ['active', 'expired', 'suspended', 'revoked']

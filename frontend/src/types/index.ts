@@ -2090,6 +2090,16 @@ export interface Dynamic5hPressureStatus {
   next_reset_at?: string
   peak_threshold: number
   normal_threshold: number
+  // 消耗速度来自约 30 分钟的实测用量变化；false 时为以窗口已用量推估。
+  burn_measured?: boolean
+  // 号池已塞爆（最近 10 分钟多笔没有可用账号，或至少一半账号暂时无法使用），维持尖峰。
+  saturated?: boolean
+  exhaustion_events?: number
+  // 未来 5 小时号池可提供的额度（计费金额）与每个账号 5 小时窗口对应的金额。
+  capacity_usd?: number
+  usd_per_capacity_unit?: number
+  // 尖峰时个人 5 小时上限占周额度的比例；0 表示固定 15%。
+  limit_ratio?: number
 }
 
 // 号池可用量因账号窗口重置而回升后的状态。

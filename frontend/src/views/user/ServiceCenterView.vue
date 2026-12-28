@@ -551,11 +551,14 @@ const pressureMetrics = computed(() => {
     { label: '即时压力值', value: available ? formatPercent(pressure.raw_pressure * 100) : '-' },
     { label: '进入 / 退出尖峰门槛', value: `${formatPercent(pressure.peak_threshold * 100)} / ${formatPercent(pressure.normal_threshold * 100)}` },
     { label: '剩余 5 小时容量', value: capacity(pressure.remaining_capacity) },
-    { label: '每小时消耗估计', value: capacity(pressure.burn_rate_per_hour) },
+    { label: pressure.burn_measured ? '每小时消耗（实测）' : '每小时消耗（推估）', value: capacity(pressure.burn_rate_per_hour) },
     { label: '未来五小时需求估计', value: capacity(pressure.projected_demand) },
     { label: '下一小时恢复容量', value: capacity(pressure.capacity_recovering_next_hour) },
     { label: '计入 / 暂时无法使用 / 排除账号', value: `${pressure.account_count} / ${pressure.blocked_account_count ?? 0} / ${pressure.excluded_account_count}` },
     { label: '最近窗口恢复时间', value: pressure.next_reset_at ? formatTime(pressure.next_reset_at) : '-' },
+    { label: '号池塞爆', value: available ? (pressure.saturated ? `是（近 10 分钟 ${pressure.exhaustion_events ?? 0} 笔没有可用账号）` : '否') : '-' },
+    { label: '未来五小时可提供额度', value: available && pressure.capacity_usd !== undefined ? `$${pressure.capacity_usd.toFixed(2)}（每个账号窗口约 $${(pressure.usd_per_capacity_unit ?? 0).toFixed(2)}）` : '-' },
+    { label: '尖峰时个人五小时上限', value: available ? (pressure.limit_ratio ? `周额度的 ${formatPercent(pressure.limit_ratio * 100)}` : '周额度的 15%') : '-' },
   ]
 })
 let timer: ReturnType<typeof setInterval> | undefined

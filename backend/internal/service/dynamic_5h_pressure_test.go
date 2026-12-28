@@ -52,6 +52,7 @@ func newDynamic5hTestService(t *testing.T, now time.Time) (*Dynamic5hPressureSer
 	svc := NewDynamic5hPressureService(nil, &dynamic5hMemoryCache{}, &config.Config{Gateway: config.GatewayConfig{Dynamic5hPressure: dynamic5hTestConfig()}})
 	svc.quotaRepo = &subscription5hTestRepository{quotas: map[int64]Subscription5hQuota{}}
 	svc.now = func() time.Time { return now }
+	svc.exhaustion = &dynamic5hExhaustionLog{}
 	return svc, context.Background()
 }
 

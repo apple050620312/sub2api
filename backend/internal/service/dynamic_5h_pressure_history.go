@@ -117,6 +117,12 @@ func (s *Dynamic5hPressureService) RecordPressureSample(ctx context.Context) err
 		}
 		summary := dynamic5hPublicPoolSummaryFor(accounts, s.now().UTC())
 		sample.FiveHourUsedPercent, sample.SevenDayUsedPercent = summary.fiveHour.used, summary.sevenDay.used
+		if s.accountHistoryRepo != nil {
+			// 各账号的用量历史：供实测消耗速度与分析各模型实际消耗的账号额度。
+			if err := s.accountHistoryRepo.InsertDynamic5hAccountQuotaSamples(ctx, dynamic5hAccountQuotaSamples(accounts, sample.SampledAt)); err != nil {
+				slog.Warn("dynamic 5h account quota history sample failed", "error", err)
+			}
+		}
 	}
 	return s.historyRepo.InsertDynamic5hPressureSample(ctx, sample)
 }
@@ -125,8 +131,16 @@ func (s *Dynamic5hPressureService) prunePressureHistory(ctx context.Context) err
 	if s == nil || s.historyRepo == nil {
 		return nil
 	}
-	_, err := s.historyRepo.PruneDynamic5hPressureHistory(ctx, s.now().UTC().Add(-dynamic5hPressureHistoryRetention))
-	return err
+	before := s.now().UTC().Add(-dynamic5hPressureHistoryRetention)
+	if _, err := s.historyRepo.PruneDynamic5hPressureHistory(ctx, before); err != nil {
+		return err
+	}
+	if s.accountHistoryRepo != nil {
+		if _, err := s.accountHistoryRepo.PruneDynamic5hAccountQuotaHistory(ctx, before); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 // PressureHistory 返回 [start, end) 期间的压力历史。结束时间不超过现在，开始时间不早于

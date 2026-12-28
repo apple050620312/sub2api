@@ -16,7 +16,7 @@ type subscription5hTestRepository struct {
 	err    error
 }
 
-func (r *subscription5hTestRepository) ReadSubscription5hQuota(_ context.Context, userID int64, _ time.Time) (Subscription5hQuota, error) {
+func (r *subscription5hTestRepository) ReadSubscription5hQuota(_ context.Context, userID int64, _ time.Time, _ float64) (Subscription5hQuota, error) {
 	return r.quotas[userID], r.err
 }
 

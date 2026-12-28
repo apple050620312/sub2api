@@ -18,7 +18,9 @@ type Subscription5hQuota struct {
 }
 
 type Subscription5hQuotaRepository interface {
-	ReadSubscription5hQuota(context.Context, int64, time.Time) (Subscription5hQuota, error)
+	// ReadSubscription5hQuota 读取用户的周额度与最近 5 小时用量；limitRatio 决定计算
+	// RecoverAt 时的个人上限（见 subscription5hLimitUSD），<= 0 时使用固定的 15%。
+	ReadSubscription5hQuota(ctx context.Context, userID int64, now time.Time, limitRatio float64) (Subscription5hQuota, error)
 	ListSubscription5hUserIDs(context.Context, time.Time) ([]int64, error)
 }
 
@@ -35,12 +37,12 @@ func (s *Dynamic5hPressureService) subscriptionQuotaUserStatus(ctx context.Conte
 	}
 	policy := policies[userID]
 	result.Exempt = policy.Exempt
-	quota, err := s.quotaRepo.ReadSubscription5hQuota(ctx, userID, s.now().UTC())
+	quota, err := s.quotaRepo.ReadSubscription5hQuota(ctx, userID, s.now().UTC(), pressure.LimitRatio)
 	if err != nil {
 		return result, err
 	}
 	result.SevenDayLimitUSD = quota.WeeklyLimitUSD
-	result.LimitUSD = quota.WeeklyLimitUSD * subscription5hWeeklyRatio
+	result.LimitUSD = subscription5hLimitUSD(quota.WeeklyLimitUSD, pressure.LimitRatio)
 	if result.LimitUSD <= 0 || math.IsNaN(result.LimitUSD) || math.IsInf(result.LimitUSD, 0) {
 		return result, nil
 	}
