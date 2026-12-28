@@ -27,6 +27,7 @@ const (
 	dynamic5hMaxUSDPerUnit       = 100.0
 	dynamic5hResetJitter         = 2 * time.Minute
 	dynamic5hSignalTimeout       = 3 * time.Second
+	dynamic5hLimitRatioMaxAge    = 5 * time.Minute
 	dynamic5hExhaustionWindow    = 10 * time.Minute
 	dynamic5hExhaustionMinEvents = 3
 	dynamic5hExhaustionMinUsers  = 2
@@ -89,10 +90,22 @@ func Dynamic5hPoolExhaustionEvents(now time.Time) int {
 	return events
 }
 
+// note 记录一笔事件。每位用户（无法识别的用户合并计算）在窗口内最多保留
+// dynamic5hExhaustionMinEvents 笔，单一用户无法挤掉其他用户的记录。
 func (l *dynamic5hExhaustionLog) note(at time.Time, userID int64) {
 	l.mu.Lock()
 	defer l.mu.Unlock()
-	l.events = append(l.trimLocked(at), dynamic5hExhaustionEvent{at: at, userID: userID})
+	l.events = l.trimLocked(at)
+	mine := 0
+	for _, event := range l.events {
+		if event.userID == userID {
+			mine++
+		}
+	}
+	if mine >= dynamic5hExhaustionMinEvents {
+		return
+	}
+	l.events = append(l.events, dynamic5hExhaustionEvent{at: at, userID: userID})
 	if len(l.events) > dynamic5hExhaustionMaxEvents {
 		l.events = append([]dynamic5hExhaustionEvent(nil), l.events[len(l.events)-dynamic5hExhaustionMaxEvents:]...)
 	}

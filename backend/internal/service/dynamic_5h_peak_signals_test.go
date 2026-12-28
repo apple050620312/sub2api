@@ -133,8 +133,8 @@ func TestDynamic5hExhaustionLogKeepsTenMinutes(t *testing.T) {
 		log.note(now, 3)
 	}
 	events, users = log.count(now)
-	require.Equal(t, dynamic5hExhaustionMaxEvents, events)
-	require.Equal(t, 1, users)
+	require.Equal(t, 3+dynamic5hExhaustionMinEvents, events, "one user keeps at most a few events")
+	require.Equal(t, 2, users, "a flood from one user does not evict other users")
 }
 
 func TestDynamic5hRefreshSaturationKeepsPeak(t *testing.T) {
@@ -157,6 +157,25 @@ func TestDynamic5hRefreshSaturationKeepsPeak(t *testing.T) {
 	require.True(t, status.Saturated)
 	require.Equal(t, dynamic5hExhaustionMinEvents, status.ExhaustionEvents)
 	require.Equal(t, Dynamic5hPressurePeak, status.State, "low pressure cannot end peak while requests find no account")
+}
+
+func TestDynamic5hRefreshReusesLimitRatioOnlyBriefly(t *testing.T) {
+	now := time.Date(2026, 12, 29, 12, 0, 0, 0, time.UTC)
+	svc, ctx := newDynamic5hTestService(t, now)
+	svc.accountRepo = &dynamic5hPublicAccountRepository{accounts: []Account{dynamic5hTestAccount(1, now, 5, 4*time.Hour)}}
+	svc.quotaRepo = &subscription5hTestRepository{err: errors.New("db down")}
+	recent := now.Add(-time.Minute)
+	svc.storeStatus(ctx, Dynamic5hPressureStatus{Enabled: true, DataAvailable: true, State: Dynamic5hPressureNormal, EvaluatedAt: recent, LimitRatio: 0.4, LimitRatioAt: &recent})
+	status, err := svc.Refresh(ctx)
+	require.NoError(t, err)
+	require.Equal(t, 0.4, status.LimitRatio, "a recent ratio survives a failed read")
+
+	stale := now.Add(-dynamic5hLimitRatioMaxAge - time.Minute)
+	svc.storeStatus(ctx, Dynamic5hPressureStatus{Enabled: true, DataAvailable: true, State: Dynamic5hPressureNormal, EvaluatedAt: recent, LimitRatio: 0.9, LimitRatioAt: &stale})
+	status, err = svc.Refresh(ctx)
+	require.NoError(t, err)
+	require.Zero(t, status.LimitRatio, "a stale ratio falls back to the fixed 15%")
+	require.Nil(t, status.LimitRatioAt)
 }
 
 func TestDynamic5hUSDPerUnitFromMeasuredCost(t *testing.T) {

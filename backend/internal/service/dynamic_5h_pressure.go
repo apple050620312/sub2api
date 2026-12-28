@@ -64,7 +64,9 @@ type Dynamic5hPressureStatus struct {
 	CapacityUSD        float64 `json:"capacity_usd"`
 	USDPerCapacityUnit float64 `json:"usd_per_capacity_unit"`
 	// LimitRatio 是尖峰时个人 5 小时上限占周额度的比例；0 表示沿用固定的 15%。
-	LimitRatio float64 `json:"limit_ratio"`
+	// LimitRatioAt 是比例最后一次成功计算的时间。
+	LimitRatio   float64    `json:"limit_ratio"`
+	LimitRatioAt *time.Time `json:"limit_ratio_at,omitempty"`
 }
 
 type Dynamic5hUserStatus struct {
@@ -493,9 +495,13 @@ func (s *Dynamic5hPressureService) Refresh(ctx context.Context) (Dynamic5hPressu
 	usdPerUnit := s.dynamic5hUSDPerUnit(signalCtx, windows, now)
 	capacityUSD := dynamic5hCapacityUnits(windows, now) * usdPerUnit
 	limitRatio, ok := s.dynamic5hLimitRatio(signalCtx, capacityUSD, now)
+	limitRatioAt := &now
 	if !ok {
-		// 读取失败时沿用上一次的比例，而不是退回固定 15%。
-		limitRatio = previous.LimitRatio
+		// 读取失败时短时间沿用上一次的比例；太久没有成功计算就退回固定 15%。
+		limitRatio, limitRatioAt = 0, nil
+		if previous.LimitRatioAt != nil && now.Sub(*previous.LimitRatioAt) <= dynamic5hLimitRatioMaxAge {
+			limitRatio, limitRatioAt = previous.LimitRatio, previous.LimitRatioAt
+		}
 	}
 	status := Dynamic5hPressureStatus{
 		Enabled: true, DataAvailable: len(windows) > 0,
@@ -508,7 +514,7 @@ func (s *Dynamic5hPressureService) Refresh(ctx context.Context) (Dynamic5hPressu
 		PeakThreshold:       pressureCfg.PeakThreshold, NormalThreshold: pressureCfg.NormalThreshold,
 		BurnMeasured: measuredRates != nil, Saturated: saturated, ExhaustionEvents: exhaustionEvents,
 		CapacityUSD: capacityUSD, USDPerCapacityUnit: usdPerUnit,
-		LimitRatio: limitRatio,
+		LimitRatio: limitRatio, LimitRatioAt: limitRatioAt,
 	}
 	s.storeStatus(ctx, status)
 	return status, nil
