@@ -53,6 +53,19 @@ var gpt63RecalcV2 = gpt63RecalcSpec{
 	increase:    true,
 }
 
+// v3: the change back to one third of 6.2 Astra. Rows at two thirds or at the
+// full 6.2 price go down; nothing is added to subscription usage.
+var gpt63RecalcV3 = gpt63RecalcSpec{
+	name: "gpt63_astra_price_recalc_v3", key: "gpt63_astra_price_recalc_v3", lockID: 736242163358846305,
+	auditAction: "subscription.gpt63_astra_price_recalc_v3",
+	auditReason: "GPT-6.3 Astra 價格改回 6.2 Astra 的 1/3，減少訂閱已用量",
+}
+
+// gpt63RecalcSpecs lists the runs in the order they must execute.
+func gpt63RecalcSpecs() []gpt63RecalcSpec {
+	return []gpt63RecalcSpec{gpt63RecalcV1, gpt63RecalcV2, gpt63RecalcV3}
+}
+
 // GPT63AstraRecalculation runs the one-time startup jobs for the Astra price changes.
 type GPT63AstraRecalculation struct {
 	cfg           *config.Config
@@ -74,10 +87,10 @@ func (r *GPT63AstraRecalculation) withSpec(spec gpt63RecalcSpec) *GPT63AstraReca
 	return &copied
 }
 
-// Run executes v1 and then v2. A run that fails stops the later ones, so v2
-// never sees rows v1 has not finished correcting.
+// Run executes v1, v2 and v3 in order. A run that fails stops the later ones,
+// so no run sees rows an earlier one has not finished correcting.
 func (r *GPT63AstraRecalculation) Run(ctx context.Context) {
-	for _, spec := range []gpt63RecalcSpec{gpt63RecalcV1, gpt63RecalcV2} {
+	for _, spec := range gpt63RecalcSpecs() {
 		if err := r.withSpec(spec).runWithDedicatedConnection(ctx); err != nil {
 			slog.Error(spec.name+"_failed", "error", err)
 			return

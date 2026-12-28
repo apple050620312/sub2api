@@ -64,9 +64,10 @@ func (row *gpt63AstraUsage) costInput(ctx context.Context, resolver *ModelPricin
 	return input
 }
 
-// gpt63PreviousDefaultFactors are the former 6.3 Astra defaults relative to the
-// 6.2 Astra card: the original full price and the one-third price that followed.
-var gpt63PreviousDefaultFactors = []float64{1, 1.0 / 3}
+// gpt63PreviousDefaultFactors are the 6.3 Astra defaults so far relative to the
+// 6.2 Astra card: the original full price, one third (v1), two thirds (v2) and
+// one third again (v3, the current price).
+var gpt63PreviousDefaultFactors = []float64{1, 1.0 / 3, 2.0 / 3}
 
 // previousDefaultCosts prices the row at every former 6.3 Astra default.
 func (row *gpt63AstraUsage) previousDefaultCosts(billing *BillingService, longContext bool) []*CostBreakdown {

@@ -145,13 +145,12 @@ func TestGPT63AstraRecalcPostgresWindowsAndCompletion(t *testing.T) {
 	db.SetMaxOpenConns(1)
 
 	require.NoError(t, job.run(t.Context(), db))
-	assertGPT63Counters(t, db, 0, 12, 22)
-	for _, id := range []int{1, 2, 3, 4} {
-		assertGPT63ActualCost(t, db, id, 8)
+	assertGPT63Counters(t, db, 0, 4, 14)
+	for _, id := range []int{1, 2, 3, 4, 7} {
+		assertGPT63ActualCost(t, db, id, 4)
 	}
 	assertGPT63ActualCost(t, db, 5, 12)
 	assertGPT63ActualCost(t, db, 6, 1.2)
-	assertGPT63ActualCost(t, db, 7, 4) // one-third rows are left to v2
 	assertGPT63ActualCost(t, db, 8, 12)
 	state := readGPT63RecalcState(t, db)
 	require.NotNil(t, state.CompletedAt)
@@ -160,11 +159,11 @@ func TestGPT63AstraRecalcPostgresWindowsAndCompletion(t *testing.T) {
 	require.EqualValues(t, 1, state.Adjusted)
 	require.EqualValues(t, 1, state.OutsideWindows)
 	require.EqualValues(t, 1, state.NoSubscription)
-	require.EqualValues(t, 2, state.NegativeDiff)
-	require.Equal(t, 8.0, state.Reduced)
+	require.EqualValues(t, 1, state.NegativeDiff)
+	require.Equal(t, 16.0, state.Reduced)
 	require.Equal(t, 3.0, state.DailyReduced)
-	require.Equal(t, 8.0, state.WeeklyReduced)
-	require.Equal(t, 8.0, state.MonthlyReduced)
+	require.Equal(t, 16.0, state.WeeklyReduced)
+	require.Equal(t, 16.0, state.MonthlyReduced)
 	require.Zero(t, state.IncreasedRows)
 	var reason string
 	require.NoError(t, db.QueryRow("SELECT extra->>'reason' FROM audit_logs WHERE action = $1", gpt63RecalcAuditAction).Scan(&reason))
@@ -173,7 +172,7 @@ func TestGPT63AstraRecalcPostgresWindowsAndCompletion(t *testing.T) {
 	_, err = db.Exec("INSERT INTO usage_logs (id, model, subscription_id, created_at) VALUES (9, 'gpt-6.3-astra', 1, $1)", now)
 	require.NoError(t, err)
 	require.NoError(t, job.run(t.Context(), db))
-	assertGPT63Counters(t, db, 0, 12, 22)
+	assertGPT63Counters(t, db, 0, 4, 14)
 	require.Equal(t, state, readGPT63RecalcState(t, db))
 	assertGPT63ActualCost(t, db, 9, 12)
 }
@@ -201,8 +200,8 @@ func TestGPT63AstraRecalcPostgresCrashResume(t *testing.T) {
 	require.Nil(t, state.CompletedAt)
 	require.EqualValues(t, gpt63RecalcBatchSize, state.LastID)
 	require.EqualValues(t, last, state.ThroughID)
-	assertGPT63Counters(t, db, 4200, 4200, 4200)
-	assertGPT63ActualCost(t, db, 1, 8)
+	assertGPT63Counters(t, db, 3400, 3400, 3400)
+	assertGPT63ActualCost(t, db, 1, 4)
 	assertGPT63ActualCost(t, db, last-1, 12)
 
 	_, err = db.Exec("ALTER TABLE usage_logs DROP CONSTRAINT reject_last_correction")
@@ -210,22 +209,22 @@ func TestGPT63AstraRecalcPostgresCrashResume(t *testing.T) {
 	_, err = db.Exec("INSERT INTO usage_logs (id, model, subscription_id, created_at) VALUES ($1, 'gpt-6.3-astra', 1, NOW())", last+1)
 	require.NoError(t, err)
 	require.NoError(t, job.run(t.Context(), db))
-	assertGPT63Counters(t, db, 4192, 4192, 4192)
+	assertGPT63Counters(t, db, 3384, 3384, 3384)
 	state = readGPT63RecalcState(t, db)
 	require.NotNil(t, state.CompletedAt)
 	require.EqualValues(t, last, state.Corrected)
 	require.EqualValues(t, 1, state.Adjusted)
-	assertGPT63ActualCost(t, db, last, 8)
+	assertGPT63ActualCost(t, db, last, 4)
 	assertGPT63ActualCost(t, db, last+1, 12)
 	var auditCount int
 	require.NoError(t, db.QueryRow("SELECT count(*) FROM audit_logs WHERE action = $1", gpt63RecalcAuditAction).Scan(&auditCount))
 	require.Equal(t, 1, auditCount)
 }
 
-func TestGPT63AstraRecalcV2PostgresIncreasesAndReduces(t *testing.T) {
+func TestGPT63AstraRecalcV3PostgresReducesOnly(t *testing.T) {
 	db := gpt63RecalcTestDB(t)
 	billing := NewBillingService(nil, nil)
-	job := NewGPT63AstraRecalculation(nil, billing, NewModelPricingResolver(nil, billing), nil, nil).withSpec(gpt63RecalcV2)
+	job := NewGPT63AstraRecalculation(nil, billing, NewModelPricingResolver(nil, billing), nil, nil).withSpec(gpt63RecalcV3)
 	now := time.Now().UTC().Add(-time.Hour).Truncate(time.Microsecond)
 	yesterday, lastWeek, lastMonth := now.AddDate(0, 0, -1), now.AddDate(0, 0, -7), now.AddDate(0, 0, -30)
 	_, err := db.Exec(`
@@ -234,8 +233,8 @@ func TestGPT63AstraRecalcV2PostgresIncreasesAndReduces(t *testing.T) {
 		VALUES (1, 3, 20, 30, $1, $2, $3)
 	`, now, yesterday, lastWeek)
 	require.NoError(t, err)
-	// Rows 1-4 were billed at one third (actual 4), row 5 at the full 6.2 price
-	// (actual 12, the column defaults), row 6 already at two thirds (actual 8).
+	// Rows 1-4 were billed at two thirds (actual 8), row 5 at the full 6.2 price
+	// (actual 12, the column defaults), row 6 already at one third (actual 4).
 	_, err = db.Exec(`
 		INSERT INTO usage_logs (id, model, subscription_id, created_at, billing_type)
 		VALUES (1, 'gpt-6.3-astra', 1, $1, 1),
@@ -244,42 +243,43 @@ func TestGPT63AstraRecalcV2PostgresIncreasesAndReduces(t *testing.T) {
 		       (4, 'gpt-6.3-astra', NULL, $1, 0),
 		       (5, 'gpt-6.3-astra', 1, $1, 1),
 		       (6, 'gpt-6.3-astra', 1, $1, 1);
-		UPDATE usage_logs SET input_cost = 2.6666666667, total_cost = 2.6666666667, actual_cost = 4 WHERE id <= 4;
-		UPDATE usage_logs SET input_cost = 5.3333333333, total_cost = 5.3333333333, actual_cost = 8 WHERE id = 6;
+		UPDATE usage_logs SET input_cost = 5.3333333333, total_cost = 5.3333333333, actual_cost = 8 WHERE id <= 4;
+		UPDATE usage_logs SET input_cost = 2.6666666667, total_cost = 2.6666666667, actual_cost = 4 WHERE id = 6;
 	`, now, yesterday, lastMonth)
 	require.NoError(t, err)
 
 	require.NoError(t, job.run(t.Context(), db))
-	// Row 1 adds 4 to every window, row 2 to weekly and monthly, row 5 removes 4.
-	assertGPT63Counters(t, db, 3, 24, 34)
+	// Row 1 removes 3 daily and 4 weekly/monthly, row 2 removes 4 weekly/monthly,
+	// row 5 removes 8 weekly/monthly; row 3 is outside every window.
+	assertGPT63Counters(t, db, 0, 4, 14)
 	for id := 1; id <= 6; id++ {
-		assertGPT63ActualCost(t, db, id, 8)
+		assertGPT63ActualCost(t, db, id, 4)
 	}
-	state := readGPT63RecalcStateKey(t, db, gpt63RecalcV2.key)
+	state := readGPT63RecalcStateKey(t, db, gpt63RecalcV3.key)
 	require.NotNil(t, state.CompletedAt)
 	require.EqualValues(t, 6, state.Scanned)
 	require.EqualValues(t, 5, state.Corrected)
-	require.EqualValues(t, 2, state.IncreasedRows)
-	require.Equal(t, 8.0, state.Increased)
-	require.Equal(t, 4.0, state.DailyIncreased)
-	require.Equal(t, 8.0, state.WeeklyIncreased)
-	require.Equal(t, 8.0, state.MonthlyIncreased)
-	require.Equal(t, 4.0, state.Reduced)
+	require.Zero(t, state.IncreasedRows)
+	require.Zero(t, state.Increased)
+	require.Equal(t, 16.0, state.Reduced)
+	require.Equal(t, 3.0, state.DailyReduced)
+	require.Equal(t, 16.0, state.WeeklyReduced)
+	require.Equal(t, 16.0, state.MonthlyReduced)
 	require.EqualValues(t, 1, state.OutsideWindows)
 	require.EqualValues(t, 1, state.NoSubscription)
 	require.Zero(t, state.NegativeDiff)
 	require.EqualValues(t, 1, state.Adjusted)
 	var markers int
-	require.NoError(t, db.QueryRow("SELECT count(*) FROM settings WHERE key = $1", gpt63RecalcKey).Scan(&markers))
-	require.Zero(t, markers, "v2 keeps its own progress key")
+	require.NoError(t, db.QueryRow("SELECT count(*) FROM settings WHERE key IN ($1, $2)", gpt63RecalcKey, gpt63RecalcV2.key).Scan(&markers))
+	require.Zero(t, markers, "v3 keeps its own progress key")
 	var audits int
-	require.NoError(t, db.QueryRow("SELECT count(*) FROM audit_logs WHERE action = $1", gpt63RecalcV2.auditAction).Scan(&audits))
+	require.NoError(t, db.QueryRow("SELECT count(*) FROM audit_logs WHERE action = $1", gpt63RecalcV3.auditAction).Scan(&audits))
 	require.Equal(t, 1, audits)
 
 	// A completed run leaves later rows alone.
-	_, err = db.Exec("INSERT INTO usage_logs (id, model, subscription_id, created_at, input_cost, total_cost, actual_cost) VALUES (7, 'gpt-6.3-astra', 1, $1, 2.6666666667, 2.6666666667, 4)", now)
+	_, err = db.Exec("INSERT INTO usage_logs (id, model, subscription_id, created_at, input_cost, total_cost, actual_cost) VALUES (7, 'gpt-6.3-astra', 1, $1, 5.3333333333, 5.3333333333, 8)", now)
 	require.NoError(t, err)
 	require.NoError(t, job.run(t.Context(), db))
-	assertGPT63Counters(t, db, 3, 24, 34)
-	assertGPT63ActualCost(t, db, 7, 4)
+	assertGPT63Counters(t, db, 0, 4, 14)
+	assertGPT63ActualCost(t, db, 7, 8)
 }
