@@ -87,11 +87,20 @@ func (r *GPT63AstraRecalculation) withSpec(spec gpt63RecalcSpec) *GPT63AstraReca
 	return &copied
 }
 
-// Run executes v1, v2 and v3 in order. A run that fails stops the later ones,
-// so no run sees rows an earlier one has not finished correcting.
+// errGPT63RecalcInProgress means another instance holds the run's lock.
+var errGPT63RecalcInProgress = errors.New("gpt63 astra recalculation in progress elsewhere")
+
+// Run executes v1, v2 and v3 in order. A run that fails, or that another
+// instance is still processing, stops the later ones, so no run sees rows an
+// earlier one has not finished correcting.
 func (r *GPT63AstraRecalculation) Run(ctx context.Context) {
 	for _, spec := range gpt63RecalcSpecs() {
-		if err := r.withSpec(spec).runWithDedicatedConnection(ctx); err != nil {
+		err := r.withSpec(spec).runWithDedicatedConnection(ctx)
+		if errors.Is(err, errGPT63RecalcInProgress) {
+			slog.Info(spec.name + "_in_progress")
+			return
+		}
+		if err != nil {
 			slog.Error(spec.name+"_failed", "error", err)
 			return
 		}
@@ -168,8 +177,7 @@ func (r *GPT63AstraRecalculation) run(ctx context.Context, db *sql.DB) error {
 		return err
 	}
 	if !acquired {
-		slog.Info(r.spec.name + "_in_progress")
-		return nil
+		return errGPT63RecalcInProgress
 	}
 	defer func() {
 		unlockCtx, cancel := context.WithTimeout(context.Background(), 5*time.Second)

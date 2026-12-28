@@ -133,7 +133,7 @@ func TestGPT63AstraRecalcPostgresWindowsAndCompletion(t *testing.T) {
 	defer leader.Close()
 	_, err = leader.ExecContext(t.Context(), "SELECT pg_advisory_lock($1)", gpt63RecalcLockID)
 	require.NoError(t, err)
-	require.NoError(t, job.run(t.Context(), db))
+	require.ErrorIs(t, job.run(t.Context(), db), errGPT63RecalcInProgress)
 	var markers int
 	require.NoError(t, leader.QueryRowContext(t.Context(), "SELECT count(*) FROM settings WHERE key = $1", gpt63RecalcKey).Scan(&markers))
 	require.Zero(t, markers)
