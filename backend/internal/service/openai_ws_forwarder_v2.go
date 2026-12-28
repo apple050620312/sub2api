@@ -677,6 +677,10 @@ readLoop:
 			}
 		case "response.incomplete":
 			MarkOpenAIUpstreamSafetyEvent(c, http.StatusOK, message, "")
+		default:
+			if IsOpenAIRefusalStreamEvent(eventType, message) {
+				MarkOpenAIUpstreamSafetyEvent(c, http.StatusOK, message, "")
+			}
 		}
 
 		// 帳號不支援語音輸入：尚未回傳任何內容時換帳號，不影響帳號健康度。

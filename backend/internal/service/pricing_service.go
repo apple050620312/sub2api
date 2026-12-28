@@ -295,7 +295,8 @@ type tokenPriceOverrides struct {
 // LiteLLMModelPricing LiteLLM价格数据结构
 // 只保留我们需要的字段，使用指针来处理可能缺失的值
 type LiteLLMModelPricing struct {
-	CacheCreationInputTokenCostExplicit bool `json:"-"`
+	aliasTarget                         string // Final catalog key for model-specific billing policies.
+	CacheCreationInputTokenCostExplicit bool   `json:"-"`
 	priceOverrides                      tokenPriceOverrides
 	InputCostPerToken                   float64 `json:"input_cost_per_token"`
 	InputCostPerTokenPriority           float64 `json:"input_cost_per_token_priority"`
@@ -335,6 +336,7 @@ type PricingRemoteClient interface {
 
 // LiteLLMRawEntry 用于解析原始JSON数据
 type LiteLLMRawEntry struct {
+	AliasOf                             string   `json:"alias_of,omitempty"`
 	InputCostPerToken                   *float64 `json:"input_cost_per_token"`
 	InputCostPerTokenPriority           *float64 `json:"input_cost_per_token_priority"`
 	OutputCostPerToken                  *float64 `json:"output_cost_per_token"`
@@ -757,7 +759,7 @@ func (s *PricingService) parsePricingData(body []byte) (map[string]*LiteLLMModel
 		return nil, fmt.Errorf("parse raw JSON: %w", err)
 	}
 	applyGPT63AstraCatalogRates(rawData)
-	rawData, priceOverrides := s.applyPricingOverrides(rawData)
+	priceOverrides, targets := s.resolvePricingEntries(rawData)
 
 	result := make(map[string]*LiteLLMModelPricing)
 	skipped := 0
@@ -777,12 +779,13 @@ func (s *PricingService) parsePricingData(body []byte) (map[string]*LiteLLMModel
 		}
 
 		// 只保留有有效价格的条目
-		if entry.InputCostPerToken == nil && entry.OutputCostPerToken == nil && entry.OutputCostPerImage == nil && entry.OutputCostPerImageToken == nil && entry.InputCostPerImageToken == nil {
+		if !entry.hasPrice() {
 			continue
 		}
 
 		pricing := &LiteLLMModelPricing{
 			priceOverrides:        priceOverrides[modelName],
+			aliasTarget:           targets[modelName],
 			LiteLLMProvider:       entry.LiteLLMProvider,
 			Mode:                  entry.Mode,
 			SupportsPromptCaching: entry.SupportsPromptCaching,
@@ -893,6 +896,11 @@ func applyGPT63AstraCatalogRates(data map[string]json.RawMessage) {
 	})
 	for name, entry := range data {
 		if gpt63AstraPricingModelID(name) != "" {
+			// Leave reference-only entries intact until their target is resolved.
+			var raw LiteLLMRawEntry
+			if json.Unmarshal(entry, &raw) == nil && raw.AliasOf != "" && !raw.hasPrice() {
+				continue
+			}
 			if merged, ok := mergePricingOverrideEntry(entry, patch); ok {
 				data[name] = merged
 			}
@@ -1046,30 +1054,97 @@ func warnOrphanCacheTierFields(entries []string) {
 	logger.LegacyPrintf("service.pricing", "[Pricing] Warning: %d model(s) carry cache above-tier prices without a base cache price; that cache item bills at $0 until the catalog/override supplies the base: %s", total, strings.Join(entries, ", "))
 }
 
-// applyPricingOverrides 把 override 文件的条目逐字段修补进原始目录数据。目录与回退
+// resolvePricingEntries 解析目录内的 alias_of 引用并逐字段应用 override。目录与回退
 // 文件的解析都经过 parsePricingData，因此 override 是最高优先级的数据源。这里只修补
 // 已存在的条目：目录/回退里都没有的模型由 mergeOverrideOnlyModels 在两层数据合并后
 // 统一并入——若在此处抢先建条目，纯 override 条目会挡住回退文件中同名完整条目的合并。
-func (s *PricingService) applyPricingOverrides(rawData map[string]json.RawMessage) (map[string]json.RawMessage, map[string]tokenPriceOverrides) {
+func (s *PricingService) resolvePricingEntries(rawData map[string]json.RawMessage) (map[string]tokenPriceOverrides, map[string]string) {
 	overrides := s.loadPricingOverrideEntries()
-	if len(overrides) == 0 {
-		return rawData, nil
-	}
-	priceOverrides := make(map[string]tokenPriceOverrides, len(overrides))
-	for name, patch := range overrides {
-		base, ok := rawData[name]
-		if !ok {
+	flags := make(map[string]tokenPriceOverrides, len(overrides))
+	targets := make(map[string]string)
+	appliedOverrides := make(map[string][]json.RawMessage)
+
+	// Resolve only reference entries. A catalog card with its own prices wins.
+	// Apply patches from the target outwards so a partial alias override keeps
+	// the rest of the card, including long-context tiers and explicit zeros.
+	pending := make(map[string]string)
+	for name, raw := range rawData {
+		if !bytes.Contains(raw, []byte(`"alias_of"`)) {
 			continue
 		}
-		merged, valid := mergePricingOverrideEntry(base, patch)
+		var entry LiteLLMRawEntry
+		if json.Unmarshal(raw, &entry) == nil && entry.AliasOf != "" && !entry.hasPrice() {
+			pending[name] = entry.AliasOf
+		}
+	}
+	apply := func(name string) {
+		patch, ok := overrides[name]
+		if !ok {
+			return
+		}
+		merged, valid := mergePricingOverrideEntry(rawData[name], patch)
 		if !valid {
 			logger.LegacyPrintf("service.pricing", "[Pricing] Warning: override entry %q skipped: not a JSON object", name)
-			continue
+			return
 		}
 		rawData[name] = merged
-		priceOverrides[name] = tokenPriceOverridesFromPatch(patch)
+		appliedOverrides[name] = append(appliedOverrides[name], patch)
+		inherited, explicit := flags[name], tokenPriceOverridesFromPatch(patch)
+		flags[name] = tokenPriceOverrides{
+			input:     inherited.input || explicit.input,
+			output:    inherited.output || explicit.output,
+			cacheRead: inherited.cacheRead || explicit.cacheRead,
+		}
 	}
-	return rawData, priceOverrides
+	for name := range overrides {
+		if _, ok := rawData[name]; ok && pending[name] == "" {
+			apply(name)
+		}
+	}
+	// Removing each edge before following it bounds work even for cycles.
+	// An unresolved reference has no price and is skipped by the normal filter.
+	for start := range pending {
+		var path []string
+		target := start
+		for pending[target] != "" {
+			path = append(path, target)
+			next := pending[target]
+			delete(pending, target)
+			target = next
+		}
+		for i := len(path) - 1; i >= 0; i-- {
+			name := path[i]
+			if base, ok := rawData[target]; ok && target != "sample_spec" {
+				rawData[name] = base
+				flags[name] = flags[target]
+				appliedOverrides[name] = append([]json.RawMessage(nil), appliedOverrides[target]...)
+				targets[name] = target
+				if canonical := targets[target]; canonical != "" {
+					targets[name] = canonical
+				}
+				if gpt63AstraPricingModelID(name) != "" {
+					// A GPT-6.3 alias may target a differently named catalog card.
+					// Restore the fork's rates, then preserve inherited operator overrides.
+					entry := map[string]json.RawMessage{name: rawData[name]}
+					applyGPT63AstraCatalogRates(entry)
+					rawData[name] = entry[name]
+					for _, patch := range appliedOverrides[name] {
+						if merged, valid := mergePricingOverrideEntry(rawData[name], patch); valid {
+							rawData[name] = merged
+						}
+					}
+				}
+			}
+			apply(name)
+			target = name
+		}
+	}
+	return flags, targets
+}
+
+func (e *LiteLLMRawEntry) hasPrice() bool {
+	return e.InputCostPerToken != nil || e.OutputCostPerToken != nil ||
+		e.OutputCostPerImage != nil || e.OutputCostPerImageToken != nil || e.InputCostPerImageToken != nil
 }
 
 func tokenPriceOverridesFromPatch(patch json.RawMessage) tokenPriceOverrides {
@@ -1161,7 +1236,7 @@ func (s *PricingService) mergeOverrideOnlyModels(data map[string]*LiteLLMModelPr
 	if len(leftover) == 0 {
 		return data
 	}
-	// 复用主解析路径（含 above_XXXk 折算与有效性过滤）；applyPricingOverrides
+	// 复用主解析路径（含 above_XXXk 折算与有效性过滤）；resolvePricingEntries
 	// 对已存在条目做的自我修补是幂等的，不会二次改值。
 	if body, err := json.Marshal(leftover); err == nil {
 		if parsed, err := s.parsePricingData(body); err == nil {
@@ -1473,6 +1548,10 @@ func (s *PricingService) buildModelLookupCandidates(modelLower string) []string 
 		candidates = append([]string{normalized}, candidates...)
 	}
 
+	// Prefer a dedicated price for the exact route or tier when available.
+	if base := geminiRoutePriceModel(normalized); base != "" {
+		candidates = append(candidates, base)
+	}
 	seen := make(map[string]struct{}, len(candidates))
 	out := make([]string, 0, len(candidates))
 	for _, c := range candidates {
@@ -1547,13 +1626,37 @@ func isAntigravityThinkingTierAlias(model string) bool {
 	return normalizeGeminiThinkingTierAlias(model) != model || normalizeAntigravityClaudeTierAlias(model) != model
 }
 
+// geminiRoutePriceModel follows the existing Antigravity route mappings
+// and the Helium compatibility ID in the price catalog. No prefix guesses.
+func geminiRoutePriceModel(model string) string {
+	switch model {
+	case "gemini-4-helium", "gemini-4-helium-eap":
+		return "gemini-helium"
+	case "gemini-3-pro-high", "gemini-3-pro-low":
+		return "gemini-3-pro-preview"
+	case domain.AntigravityGemini31ProAgentModel:
+		return "gemini-3.1-pro-preview"
+	case "gemini-2.5-flash-thinking":
+		return "gemini-2.5-flash"
+	case "gemini-2.5-flash-image-preview":
+		return "gemini-2.5-flash-image"
+	default:
+		return ""
+	}
+}
+
 // normalizeGeminiThinkingTierAlias maps Antigravity's Gemini thinking-tier
 // model IDs to the public base model. The tier controls reasoning behavior, not
-// the published token rate, so this keeps -high/-low/-medium and -tiered
-// requests on the corresponding base model's price card.
+// the published token rate, so this keeps all thinking-tier variants
+// (-minimal/-low/-medium/-high/-xhigh/-max/-tiered) on the corresponding base
+// model's price card.
 func normalizeGeminiThinkingTierAlias(model string) string {
-	for _, baseModel := range []string{"gemini-3.6-flash", "gemini-3.7-flash", "gemini-3.8-flash", "gemini-4-argon", "gemini-4-carbon"} {
-		for _, tier := range []string{"-high", "-low", "-medium", "-tiered"} {
+	for _, baseModel := range []string{
+		"gemini-3.6-flash", "gemini-3.7-flash", "gemini-3.8-flash",
+		"gemini-4-argon", "gemini-4-carbon", "gemini-4-hydrogen", "gemini-4-neon",
+		"gemini-helium", "gemini-4-helium",
+	} {
+		for _, tier := range geminiThinkingTierSuffixes {
 			if model == baseModel+tier {
 				return baseModel
 			}
