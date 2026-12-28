@@ -14,7 +14,7 @@
         <button role="tab" :aria-selected="tab === 'setup'" :class="tab === 'setup' ? 'btn btn-primary' : 'btn btn-secondary'" @click="tab = 'setup'">{{ t('serviceCenter.setupTitle') }}</button>
         <button role="tab" :aria-selected="tab === 'usage'" :class="tab === 'usage' ? 'btn btn-primary' : 'btn btn-secondary'" @click="tab = 'usage'">{{ t('dynamic5h.title') }}</button>
         <button role="tab" :aria-selected="tab === 'pool'" :class="tab === 'pool' ? 'btn btn-primary' : 'btn btn-secondary'" @click="tab = 'pool'">号池总览</button>
-        <button role="tab" :aria-selected="tab === 'ranking'" :class="tab === 'ranking' ? 'btn btn-primary' : 'btn btn-secondary'" @click="openRanking">使用額度排行</button>
+        <button role="tab" :aria-selected="tab === 'ranking'" :class="tab === 'ranking' ? 'btn btn-primary' : 'btn btn-secondary'" @click="openRanking">週額度排行</button>
       </div>
       <div v-show="tab === 'usage'" class="space-y-8" role="tabpanel">
       <div v-if="loading && !status" class="flex justify-center py-16"><LoadingSpinner /></div>
@@ -133,6 +133,15 @@
               </li>
             </ul>
           </div>
+          <div data-testid="pool-usage-history" class="rounded-lg bg-gray-50 p-6 dark:bg-dark-700/50">
+            <div class="mb-4 flex flex-wrap items-start justify-between gap-4">
+              <div><h3 class="text-lg font-medium text-gray-700 dark:text-gray-200">号池用量历史</h3><p class="mt-2 text-sm leading-6 text-gray-500">与上方相同的 5 小时与 7 天平均用量，每分钟记录一次，保留 30 天；时间范围较长时按区间取平均。</p></div>
+              <DateRangePicker v-model:start-date="poolHistoryStartDate" v-model:end-date="poolHistoryEndDate" @change="onPoolHistoryRangeChange" />
+            </div>
+            <div v-if="poolHistoryLoading" class="flex h-64 items-center justify-center"><LoadingSpinner /></div>
+            <div v-else-if="poolHistoryChartData" class="h-64"><Line :data="poolHistoryChartData" :options="poolHistoryChartOptions" /></div>
+            <div v-else class="flex h-64 items-center justify-center text-sm text-gray-500 dark:text-gray-400">该时间范围内暂无号池用量记录</div>
+          </div>
           <p class="text-sm leading-6 text-gray-500">数据更新时间：{{ formatTime(status.pool.evaluated_at) }}<span v-if="status.pool.stale" class="ml-2 text-amber-600">{{ t('dynamic5h.stale') }}</span></p>
         </section>
         <p v-else class="py-12 text-center text-sm text-gray-500">{{ loading ? '正在加载号池信息…' : '号池信息暂不可用，请刷新重试。' }}</p>
@@ -247,13 +256,13 @@
     </div>
       </div>
       <div v-if="tab === 'ranking'" role="tabpanel" class="card p-6">
-        <div class="flex flex-wrap items-start justify-between gap-4"><div><h2 class="font-semibold">近 7 天使用者使用額度排行</h2><p class="mt-2 text-sm text-gray-500">依瀏覽器時區統計今天及前 6 天的使用紀錄，依實際扣除金額（美元）排序。</p><p v-if="ranking" class="mt-2 text-xs text-gray-500">資料時間：{{ new Date(ranking.updated_at).toLocaleString('zh-TW', { hour12: false }) }}</p></div><button class="btn btn-secondary" :disabled="rankingLoading" @click="loadRanking(ranking?.page ?? 1)">重新整理</button></div>
+        <div class="flex flex-wrap items-start justify-between gap-4"><div><h2 class="font-semibold">本週已用額度排行</h2><p class="mt-2 text-sm text-gray-500">與訂閱管理相同，顯示每個有效訂閱本週已用的額度（美元），週期已重置的顯示為 $0.00。</p><p v-if="ranking" class="mt-2 text-xs text-gray-500">資料時間：{{ new Date(ranking.updated_at).toLocaleString('zh-TW', { hour12: false }) }}</p></div><button class="btn btn-secondary" :disabled="rankingLoading" @click="loadRanking(ranking?.page ?? 1)">重新整理</button></div>
         <p v-if="rankingError" role="alert" class="mt-5 text-sm text-red-600">載入排行失敗，請重新整理。</p>
         <div v-if="rankingLoading && !ranking" class="flex justify-center py-12"><LoadingSpinner /></div>
         <DataTable v-else-if="ranking" class="mt-5" :columns="rankingColumns" :data="ranking.items" row-key="rank">
           <template #empty><p class="py-4 text-center text-sm text-gray-500">目前沒有使用紀錄。</p></template>
           <template #cell-username="{ value }">{{ value || '匿名使用者' }}</template>
-          <template #cell-actual_cost="{ value }">${{ value.toFixed(4) }}</template>
+          <template #cell-weekly_usage_usd="{ value, row }">${{ value.toFixed(2) }}<template v-if="row.weekly_limit_usd != null"> / ${{ row.weekly_limit_usd.toFixed(2) }}</template></template>
         </DataTable>
         <div v-if="ranking && (ranking.page > 1 || ranking.has_more)" class="mt-6 flex items-center justify-end gap-3 text-sm">
           <button class="btn btn-secondary" :disabled="rankingLoading || ranking.page <= 1" @click="loadRanking(ranking.page - 1)">上一頁</button>
@@ -283,7 +292,7 @@ import BaseDialog from '@/components/common/BaseDialog.vue'
 import TextArea from '@/components/common/TextArea.vue'
 import StatusBadge from '@/components/common/StatusBadge.vue'
 import ConfirmDialog from '@/components/common/ConfirmDialog.vue'
-import { completeOpenAIOnboarding, deleteServiceAccount, getServiceCenterOverview, setServiceAccountPaused, startOpenAIOnboarding, getDynamic5hPressure, getDynamic5hPressureHistory, getUserUsageRanking, startServiceAccountReauthorization, completeServiceAccountReauthorization, type OnboardingOAuthStart, type ServiceAccountSummary, type ServiceCenterOverview, type UserUsageRanking, type Dynamic5hPressureHistory } from '@/api/serviceCenter'
+import { completeOpenAIOnboarding, deleteServiceAccount, getServiceCenterOverview, setServiceAccountPaused, startOpenAIOnboarding, getDynamic5hPressure, getDynamic5hPressureHistory, getWeeklyUsageRanking, startServiceAccountReauthorization, completeServiceAccountReauthorization, type OnboardingOAuthStart, type ServiceAccountSummary, type ServiceCenterOverview, type WeeklyUsageRanking, type Dynamic5hPressureHistory } from '@/api/serviceCenter'
 import { useAppStore } from '@/stores/app'
 import type { ApiKey, Group, Dynamic5hRecoveryStep, Dynamic5hUserStatus } from '@/types'
 import { buildGatewayUrl } from '@/api/client'
@@ -491,11 +500,11 @@ const setupWindows = computed(() => [
   { label: '上游五小时窗口', value: setupDetail.value?.usage.five_hour_used_percent, reset: setupDetail.value?.usage.five_hour_reset_at },
   { label: '上游七天窗口', value: setupDetail.value?.usage.seven_day_used_percent, reset: setupDetail.value?.usage.seven_day_reset_at },
 ])
-const ranking = ref<UserUsageRanking | null>(null)
+const ranking = ref<WeeklyUsageRanking | null>(null)
 const rankingLoading = ref(false)
 const rankingError = ref(false)
-const rankingColumns = [{ key: 'rank', label: '排名' }, { key: 'username', label: '使用者名稱' }, { key: 'actual_cost', label: '使用額度（美元）' }]
-const loadRanking = async (page: number) => { if (rankingLoading.value) return; rankingLoading.value = true; rankingError.value = false; try { ranking.value = await getUserUsageRanking(page) } catch { rankingError.value = true } finally { rankingLoading.value = false } }
+const rankingColumns = [{ key: 'username', label: '使用者名稱' }, { key: 'group_name', label: '分組' }, { key: 'weekly_usage_usd', label: '已用額度' }]
+const loadRanking = async (page: number) => { if (rankingLoading.value) return; rankingLoading.value = true; rankingError.value = false; try { ranking.value = await getWeeklyUsageRanking(page) } catch { rankingError.value = true } finally { rankingLoading.value = false } }
 function openRanking() { if (tab.value !== 'ranking') { tab.value = 'ranking'; void loadRanking(1) } }
 const loading = ref(false)
 const formatPercent = (value?: number) => value === undefined ? '-' : `${value.toFixed(1)}%`
@@ -560,7 +569,7 @@ const refreshingCenter = computed(() => tab.value === 'setup' ? setupLoading.val
 function refreshCenter() {
   if (refreshingCenter.value) return
   if (tab.value === 'setup') void loadSetup()
-  else { void load(); void loadPressureHistory() }
+  else { void load(); void loadPressureHistory(); void loadPoolHistory() }
 }
 
 ChartJS.register(CategoryScale, LinearScale, PointElement, LineElement, Tooltip, Legend, Filler)
@@ -574,15 +583,41 @@ const historyEndDate = ref(localDate(new Date()))
 const pressureHistory = ref<Dynamic5hPressureHistory | null>(null)
 const historyLoading = ref(false)
 
-function historyRange(): { start: Date; end: Date } {
-  if (historyPreset.value === 'last24Hours') {
+function historyRange(preset = historyPreset.value, startDate = historyStartDate.value, endDate = historyEndDate.value): { start: Date; end: Date } {
+  if (preset === 'last24Hours') {
     const end = new Date()
     return { start: new Date(end.getTime() - 24 * HOUR_MS), end }
   }
-  const start = new Date(`${historyStartDate.value}T00:00:00`)
-  const end = new Date(`${historyEndDate.value}T00:00:00`)
+  const start = new Date(`${startDate}T00:00:00`)
+  const end = new Date(`${endDate}T00:00:00`)
   end.setDate(end.getDate() + 1)
   return { start, end }
+}
+
+// 號池用量歷史：和壓力歷史同一個 API，但有自己的時間範圍。
+const poolHistoryPreset = ref<string | null>('last24Hours')
+const poolHistoryStartDate = ref(localDate(new Date(Date.now() - 24 * HOUR_MS)))
+const poolHistoryEndDate = ref(localDate(new Date()))
+const poolHistory = ref<Dynamic5hPressureHistory | null>(null)
+const poolHistoryLoading = ref(false)
+
+async function loadPoolHistory() {
+  poolHistoryLoading.value = true
+  try {
+    const { start, end } = historyRange(poolHistoryPreset.value, poolHistoryStartDate.value, poolHistoryEndDate.value)
+    poolHistory.value = await getDynamic5hPressureHistory(start.toISOString(), end.toISOString())
+  } catch {
+    poolHistory.value = null
+  } finally {
+    poolHistoryLoading.value = false
+  }
+}
+
+function onPoolHistoryRangeChange(range: { startDate: string; endDate: string; preset: string | null }) {
+  poolHistoryPreset.value = range.preset
+  poolHistoryStartDate.value = range.startDate
+  poolHistoryEndDate.value = range.endDate
+  void loadPoolHistory()
 }
 
 async function loadPressureHistory() {
@@ -654,6 +689,29 @@ const historyChartData = computed(() => {
   }
 })
 
+const poolHistoryChartData = computed(() => {
+  const history = poolHistory.value
+  const points = history?.points ?? []
+  if (!history || !points.some((point) => point.five_hour_used_percent != null || point.seven_day_used_percent != null)) return null
+  const colors = chartThemeColors()
+  const round = (value: number | null | undefined) => value == null ? null : Math.round(value * 100) / 100
+  const line = (label: string, data: Array<number | null>, color: string, extra: Record<string, unknown> = {}) => ({
+    label, data, borderColor: color, backgroundColor: translucent(color), borderWidth: 2, pointRadius: 0, pointHoverRadius: 4, tension: 0.3, spanGaps: true, ...extra,
+  })
+  return {
+    labels: points.map((point) => historyLabel(point.at, history)),
+    datasets: [
+      line('5 小时平均用量', points.map((point) => round(point.five_hour_used_percent)), colors.accent, { fill: true }),
+      line('7 天平均用量', points.map((point) => round(point.seven_day_used_percent)), '#f59e0b'),
+    ],
+  }
+})
+
+const poolHistoryChartOptions = computed(() => {
+  const options = historyChartOptions.value
+  return { ...options, scales: { ...options.scales, y: { ...options.scales.y, max: 100 } } }
+})
+
 const historyChartOptions = computed(() => {
   const { text, grid } = chartThemeColors()
   return {
@@ -672,7 +730,7 @@ const historyChartOptions = computed(() => {
 })
 
 onMounted(() => {
-  void load(); void loadSetup(); void loadPressureHistory(); if (tab.value === 'ranking') void loadRanking(1); timer = setInterval(() => void load(), 30_000)
+  void load(); void loadSetup(); void loadPressureHistory(); void loadPoolHistory(); if (tab.value === 'ranking') void loadRanking(1); timer = setInterval(() => void load(), 30_000)
   chartThemeObserver = new MutationObserver(() => { chartThemeVersion.value++ })
   chartThemeObserver.observe(document.documentElement, { attributes: true, attributeFilter: ['class', 'style'] })
 })

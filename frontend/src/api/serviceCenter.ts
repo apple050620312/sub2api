@@ -81,6 +81,9 @@ export interface Dynamic5hPressureHistoryPoint {
   max_pressure: number
   raw_pressure: number
   peak: boolean
+  /** 號池總覽的 5 小時／7 天平均用量（0–100），開始紀錄前的資料為 null。 */
+  five_hour_used_percent?: number | null
+  seven_day_used_percent?: number | null
 }
 
 export interface Dynamic5hPressureHistory {
@@ -97,15 +100,24 @@ export async function getDynamic5hPressureHistory(start: string, end: string): P
   return data
 }
 
-export interface UserUsageRanking {
-  items: Array<{ rank: number; username: string; actual_cost: number }>
+export interface WeeklyUsageRankingItem {
+  rank: number
+  username: string
+  group_name: string
+  weekly_usage_usd: number
+  weekly_limit_usd: number | null
+}
+
+export interface WeeklyUsageRanking {
+  items: WeeklyUsageRankingItem[]
   page: number
   has_more: boolean
   updated_at: string
 }
 
-export async function getUserUsageRanking(page = 1): Promise<UserUsageRanking> {
-  const { data } = await apiClient.get<UserUsageRanking>('/user/usage-ranking', { params: { page } })
+/** 有效訂閱的本週已用額度排行，資料與管理員的訂閱管理一致。 */
+export async function getWeeklyUsageRanking(page = 1): Promise<WeeklyUsageRanking> {
+  const { data } = await apiClient.get<WeeklyUsageRanking>('/user/weekly-usage-ranking', { params: { page } })
   return data
 }
 

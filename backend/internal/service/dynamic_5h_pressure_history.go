@@ -36,16 +36,23 @@ type Dynamic5hPressureSample struct {
 	BlockedAccountCount int
 	PeakThreshold       float64
 	NormalThreshold     float64
+	// FiveHourUsedPercent／SevenDayUsedPercent 是號池總覽的平均用量（0–100），
+	// 沒有帳號窗口資料時為 nil。
+	FiveHourUsedPercent *float64
+	SevenDayUsedPercent *float64
 }
 
 // Dynamic5hPressureHistoryPoint 是一個時間區間內的彙總：Pressure／RawPressure 為平均值，
 // MaxPressure 為區間內最高的平滑壓力值，Peak 表示區間內曾處於尖峰。
+// FiveHourUsedPercent／SevenDayUsedPercent 為號池平均用量的區間平均，沒有紀錄時為 null。
 type Dynamic5hPressureHistoryPoint struct {
-	At          time.Time `json:"at"`
-	Pressure    float64   `json:"pressure"`
-	MaxPressure float64   `json:"max_pressure"`
-	RawPressure float64   `json:"raw_pressure"`
-	Peak        bool      `json:"peak"`
+	At                  time.Time `json:"at"`
+	Pressure            float64   `json:"pressure"`
+	MaxPressure         float64   `json:"max_pressure"`
+	RawPressure         float64   `json:"raw_pressure"`
+	Peak                bool      `json:"peak"`
+	FiveHourUsedPercent *float64  `json:"five_hour_used_percent"`
+	SevenDayUsedPercent *float64  `json:"seven_day_used_percent"`
 }
 
 type Dynamic5hPressureHistory struct {
@@ -92,7 +99,7 @@ func (s *Dynamic5hPressureService) RecordPressureSample(ctx context.Context) err
 	if !status.Enabled || !status.DataAvailable || status.Stale {
 		return nil
 	}
-	return s.historyRepo.InsertDynamic5hPressureSample(ctx, Dynamic5hPressureSample{
+	sample := Dynamic5hPressureSample{
 		SampledAt:           s.now().UTC().Truncate(time.Minute),
 		Pressure:            status.Pressure,
 		RawPressure:         status.RawPressure,
@@ -101,7 +108,17 @@ func (s *Dynamic5hPressureService) RecordPressureSample(ctx context.Context) err
 		BlockedAccountCount: status.BlockedAccountCount,
 		PeakThreshold:       status.PeakThreshold,
 		NormalThreshold:     status.NormalThreshold,
-	})
+	}
+	if s.accountRepo != nil {
+		// 與號池總覽相同的平均用量，讓歷史圖表和總覽的數字一致。
+		accounts, err := s.accountRepo.ListAllWithFilters(ctx, "", "", "", "", 0, "")
+		if err != nil {
+			return err
+		}
+		summary := dynamic5hPublicPoolSummaryFor(accounts, s.now().UTC())
+		sample.FiveHourUsedPercent, sample.SevenDayUsedPercent = summary.fiveHour.used, summary.sevenDay.used
+	}
+	return s.historyRepo.InsertDynamic5hPressureSample(ctx, sample)
 }
 
 func (s *Dynamic5hPressureService) prunePressureHistory(ctx context.Context) error {

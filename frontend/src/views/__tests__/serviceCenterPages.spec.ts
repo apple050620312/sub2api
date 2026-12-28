@@ -3,14 +3,25 @@ import { flushPromises, mount } from '@vue/test-utils'
 vi.mock('vue-router', () => ({ useRoute: () => ({ query: {} }) }))
 vi.mock('@/stores/app', () => ({ useAppStore: () => ({ showError: vi.fn(), showSuccess: vi.fn() }) }))
 
-const { getUserStatus, getAdminOverview, getPressureConfig, setPressureConfig, setPolicy, getRanking } = vi.hoisted(() => ({
+const { getUserStatus, getAdminOverview, getPressureConfig, setPressureConfig, setPolicy, getRanking, getHistory } = vi.hoisted(() => ({
   getUserStatus: vi.fn(),
   getAdminOverview: vi.fn(),
   getPressureConfig: vi.fn(),
   setPressureConfig: vi.fn(),
   setPolicy: vi.fn(),
   getRanking: vi.fn(),
+  getHistory: vi.fn(),
 }))
+
+vi.mock('vue-chartjs', async () => {
+  const { defineComponent, h } = await import('vue')
+  return {
+    Line: defineComponent({
+      props: { data: { type: Object, required: true } },
+      setup: (props) => () => h('div', { 'data-testid': 'line-chart' }, JSON.stringify((props.data as any).datasets.map((d: any) => [d.label, d.data]))),
+    }),
+  }
+})
 
 vi.mock('vue-i18n', async () => {
   const actual = await vi.importActual<typeof import('vue-i18n')>('vue-i18n')
@@ -18,8 +29,8 @@ vi.mock('vue-i18n', async () => {
 })
 vi.mock('@/api/serviceCenter', () => ({
   getDynamic5hPressure: getUserStatus,
-  getDynamic5hPressureHistory: vi.fn().mockResolvedValue({ start: '', end: '', bucket_seconds: 60, peak_threshold: 1, normal_threshold: 0.9, points: [] }),
-  getUserUsageRanking: getRanking,
+  getDynamic5hPressureHistory: getHistory,
+  getWeeklyUsageRanking: getRanking,
   default: { getDynamic5hPressure: getUserStatus },
 }))
 vi.mock('@/api/admin/dashboard', () => ({
@@ -46,6 +57,7 @@ describe('dedicated Dynamic 5h pages', () => {
   beforeEach(() => {
     vi.clearAllMocks()
     getRanking.mockReset()
+    getHistory.mockResolvedValue({ start: '', end: '', bucket_seconds: 60, peak_threshold: 1, normal_threshold: 0.9, points: [] })
     getPressureConfig.mockResolvedValue({ peak_threshold: 1, normal_threshold: 0.9 })
   })
 
@@ -309,12 +321,47 @@ describe('dedicated Dynamic 5h pages', () => {
     wrapper.unmount()
   })
 
-  it('loads the ranking on tab selection and preserves its anonymous names and precision', async () => {
+  it('shows the pool 5-hour and 7-day usage history together', async () => {
+    getUserStatus.mockResolvedValue({ enabled: true, quota_available: true, state: 'normal', currently_limited: false, usage_percent: 20, remaining_percent: 80, pool: { five_hour_used_percent: 40, five_hour_sample_count: 2, seven_day_used_percent: 30, seven_day_sample_count: 2, evaluated_at: '2026-12-29T00:00:00Z', accounts: [] } })
+    getHistory.mockResolvedValue({
+      start: '2026-12-28T00:00:00Z', end: '2026-12-29T00:00:00Z', bucket_seconds: 300, peak_threshold: 1, normal_threshold: 0.9,
+      points: [
+        { at: '2026-12-28T00:00:00Z', pressure: 0.5, max_pressure: 0.6, raw_pressure: 0.5, peak: false, five_hour_used_percent: null, seven_day_used_percent: null },
+        { at: '2026-12-28T00:05:00Z', pressure: 0.5, max_pressure: 0.6, raw_pressure: 0.5, peak: false, five_hour_used_percent: 62.346, seven_day_used_percent: 41.2 },
+      ],
+    })
+    const wrapper = mount(UserServiceCenterView, { global })
+    await flushPromises()
+    const chart = wrapper.find('[data-testid="pool-usage-history"]')
+    expect(chart.exists()).toBe(true)
+    expect(chart.text()).toContain('号池用量历史')
+    expect(JSON.parse(chart.find('[data-testid="line-chart"]').text())).toEqual([
+      ['5 小时平均用量', [null, 62.35]],
+      ['7 天平均用量', [null, 41.2]],
+    ])
+    wrapper.unmount()
+  })
+
+  it('shows an empty pool usage history before any usage was recorded', async () => {
+    getUserStatus.mockResolvedValue({ enabled: true, quota_available: true, state: 'normal', currently_limited: false, usage_percent: 20, remaining_percent: 80, pool: { five_hour_used_percent: 40, five_hour_sample_count: 2, evaluated_at: '2026-12-29T00:00:00Z', accounts: [] } })
+    getHistory.mockResolvedValue({
+      start: '', end: '', bucket_seconds: 60, peak_threshold: 1, normal_threshold: 0.9,
+      points: [{ at: '2026-12-28T00:00:00Z', pressure: 0.5, max_pressure: 0.6, raw_pressure: 0.5, peak: false, five_hour_used_percent: null, seven_day_used_percent: null }],
+    })
+    const wrapper = mount(UserServiceCenterView, { global })
+    await flushPromises()
+    const chart = wrapper.find('[data-testid="pool-usage-history"]')
+    expect(chart.find('[data-testid="line-chart"]').exists()).toBe(false)
+    expect(chart.text()).toContain('该时间范围内暂无号池用量记录')
+    wrapper.unmount()
+  })
+
+  it('loads the weekly usage ranking on tab selection with only name, group and usage', async () => {
     getUserStatus.mockResolvedValue({ enabled: false })
     getRanking.mockResolvedValueOnce({
-      items: [{ rank: 1, username: '使用者甲', actual_cost: 12.34567891 }, { rank: 2, username: '', actual_cost: 0 }],
+      items: [{ rank: 1, username: '使用者甲', group_name: 'OpenAI (2x)', weekly_usage_usd: 12.34567891, weekly_limit_usd: 100 }, { rank: 2, username: '', group_name: 'OpenAI (1x)', weekly_usage_usd: 0, weekly_limit_usd: null }],
       page: 1, has_more: true, updated_at: '2026-12-16T00:00:00Z',
-    }).mockResolvedValueOnce({ items: [{ rank: 51, username: '使用者乙', actual_cost: 1 }], page: 2, has_more: false, updated_at: '2026-12-16T00:01:00Z' })
+    }).mockResolvedValueOnce({ items: [{ rank: 51, username: '使用者乙', group_name: 'OpenAI (1x)', weekly_usage_usd: 1, weekly_limit_usd: 50 }], page: 2, has_more: false, updated_at: '2026-12-16T00:01:00Z' })
     const wrapper = mount(UserServiceCenterView, { global })
     await flushPromises()
     await wrapper.findAll('[role="tab"]')[3]!.trigger('click')
@@ -322,7 +369,10 @@ describe('dedicated Dynamic 5h pages', () => {
     expect(getRanking).toHaveBeenCalledWith(1)
     expect(wrapper.text()).toContain('使用者甲')
     expect(wrapper.text()).toContain('匿名使用者')
-    expect(wrapper.text()).toContain('$12.3457')
+    expect(wrapper.text()).toContain('OpenAI (2x)')
+    expect(wrapper.text()).toContain('$12.35 / $100.00')
+    expect(wrapper.text()).toContain('$0.00')
+    expect(wrapper.findAll('[role="tabpanel"]').at(-1)!.findAll('th').map(th => th.text())).toEqual(['使用者名稱', '分組', '已用額度'])
     await wrapper.findAll('button').find(button => button.text() === '下一頁')!.trigger('click')
     await flushPromises()
     expect(getRanking).toHaveBeenLastCalledWith(2)

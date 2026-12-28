@@ -227,7 +227,7 @@ func TestDynamic5hPublicPoolSummaryResetPassedCountsAsIdle(t *testing.T) {
 	require.Empty(t, summary.sevenDay.recovery)
 }
 
-func TestDynamic5hPublicPoolSummaryLimitsSteps(t *testing.T) {
+func TestDynamic5hPublicPoolSummaryListsEveryPendingRecovery(t *testing.T) {
 	now := time.Date(2026, 12, 11, 8, 0, 0, 0, time.UTC)
 	var accounts []Account
 	for i := 0; i < 10; i++ {
@@ -240,7 +240,8 @@ func TestDynamic5hPublicPoolSummaryLimitsSteps(t *testing.T) {
 		})
 	}
 	summary := dynamic5hPublicPoolSummaryFor(accounts, now)
-	require.Len(t, summary.fiveHour.recovery, dynamic5hPublicRecoverySteps)
+	require.Len(t, summary.fiveHour.recovery, 10, "every account still waiting to recover is listed")
+	require.Equal(t, 100.0, summary.fiveHour.recovery[9].AvailablePercent)
 }
 
 // dynamic5hPublicPoolUsage 是測試用的平均值摘要包裝。

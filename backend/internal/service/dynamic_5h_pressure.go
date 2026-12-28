@@ -676,9 +676,6 @@ func (s *Dynamic5hPressureService) PublicUserStatus(ctx context.Context, userID 
 	return result, nil
 }
 
-// dynamic5hPublicRecoverySteps 是每個窗口回傳的恢復進程步數上限。
-const dynamic5hPublicRecoverySteps = 6
-
 type dynamic5hPublicWindowSummary struct {
 	used     *float64
 	count    int
@@ -846,7 +843,7 @@ func dynamic5hPublicPoolSummaryFor(accounts []Account, now time.Time) dynamic5hP
 
 // dynamic5hSummarizePublicWindow 計算平均用量，並依各帳號重置時間推算平均可用量的
 // 回升進程：某帳號重置時，其用量歸零，號池平均可用量增加 used/N。同一分鐘內的
-// 重置合併為一步，最多回傳 dynamic5hPublicRecoverySteps 步。
+// 重置合併為一步；所有尚未恢復且有重置時間的帳號都會列出。
 func dynamic5hSummarizePublicWindow(samples []dynamic5hPublicWindowSample) dynamic5hPublicWindowSummary {
 	out := dynamic5hPublicWindowSummary{count: len(samples)}
 	if len(samples) == 0 {
@@ -876,9 +873,6 @@ func dynamic5hSummarizePublicWindow(samples []dynamic5hPublicWindowSample) dynam
 			out.recovery[last].AvailablePercent = clampPercent(available)
 			out.recovery[last].Accounts++
 			continue
-		}
-		if len(out.recovery) >= dynamic5hPublicRecoverySteps {
-			break
 		}
 		available += e.delta
 		out.recovery = append(out.recovery, Dynamic5hRecoveryStep{At: e.at, AvailablePercent: clampPercent(available), GainedPercent: e.delta, Accounts: 1})

@@ -50,7 +50,10 @@ func TestDynamic5hRecordPressureSampleStoresMinuteSample(t *testing.T) {
 	svc.historyRepo = repo
 	svc.accountRepo = &dynamic5hPublicAccountRepository{accounts: []Account{{
 		ID: 1, Platform: PlatformOpenAI, Type: AccountTypeAPIKey, Status: StatusActive, Schedulable: true,
-		Extra: map[string]any{"codex_5h_used_percent": 40.0, "codex_5h_reset_at": now.Add(2 * time.Hour).Format(time.RFC3339)},
+		Extra: map[string]any{
+			"codex_5h_used_percent": 40.0, "codex_5h_reset_at": now.Add(2 * time.Hour).Format(time.RFC3339),
+			"codex_7d_used_percent": 25.0, "codex_7d_reset_at": now.Add(72 * time.Hour).Format(time.RFC3339),
+		},
 	}}}
 
 	require.NoError(t, svc.RecordPressureSample(ctx))
@@ -61,6 +64,10 @@ func TestDynamic5hRecordPressureSampleStoresMinuteSample(t *testing.T) {
 	require.Equal(t, 1, sample.AccountCount)
 	require.Equal(t, 0.8, sample.PeakThreshold)
 	require.Equal(t, 0.7, sample.NormalThreshold)
+	require.NotNil(t, sample.FiveHourUsedPercent, "the pool overview averages are stored with the sample")
+	require.Equal(t, 40.0, *sample.FiveHourUsedPercent)
+	require.NotNil(t, sample.SevenDayUsedPercent)
+	require.Equal(t, 25.0, *sample.SevenDayUsedPercent)
 }
 
 func TestDynamic5hRecordPressureSampleSkipsWithoutData(t *testing.T) {

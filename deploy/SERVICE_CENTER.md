@@ -99,6 +99,10 @@ Discord 通知使用持久化领取状态和固定 nonce。明确限流时稍后
 
 压力值每分钟在后台计算并写入 `dynamic_5h_pressure_history`（迁移 255，保留 30 天，每小时清除过期数据；回滚：`DROP TABLE IF EXISTS dynamic_5h_pressure_history;`）。服务中心五小时限额页的“压力值历史”图表通过 `GET /api/v1/user/5h-pressure/history?start=<RFC3339>&end=<RFC3339>` 读取，可选择时间范围，按范围长度自动以 1 分钟至 1 天为区间取平均，最多约 300 个点，并显示区间最高值和进入／退出尖峰门槛。
 
+同一笔记录也保存号池总览的 5 小时与 7 天平均用量（`pool_5h_used_percent`、`pool_7d_used_percent`，迁移 256 新增的可空栏位；回滚：`ALTER TABLE dynamic_5h_pressure_history DROP COLUMN IF EXISTS pool_5h_used_percent, DROP COLUMN IF EXISTS pool_7d_used_percent;`）。历史 API 每个点多回传 `five_hour_used_percent`、`seven_day_used_percent`，迁移前的记录为 `null`。号池总览页的“号池用量历史”图表把两条线画在一起，有自己的时间范围。号池总览的“预计恢复”列出所有尚未恢复、且有重置时间的账号，不再只显示前 6 步。
+
+服务中心的“周额度排行”通过 `GET /api/v1/user/weekly-usage-ranking?page=` 读取（套用限流，每页 50 笔），资料与管理员的订阅管理一致：列出有效订阅本周已用额度，已过期的周期显示为 0。只回传用户名称、分组、本周已用额度与分组周额度，含 `@` 的用户名称会被清空并显示为匿名。旧的 `GET /api/v1/user/usage-ranking`（近 7 天使用记录排行）已移除。
+
 例如有效订阅周额度合计 $100，则五小时额度为 $15：
 
 | 场景 | 结果 |
