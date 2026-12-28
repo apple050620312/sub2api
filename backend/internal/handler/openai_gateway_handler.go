@@ -849,7 +849,7 @@ func (h *OpenAIGatewayHandler) Responses(c *gin.Context) {
 				h.handleStreamingAwareError(c, http.StatusUnprocessableEntity, "invalid_request_error", openaivideo.ErrUnsupported.Error(), streamStarted)
 				return
 			}
-			if selectionPoolHasUntriedAccount(err, failedAccountIDs) && selectionRecovery.next(c, failedAccountIDs, lastFailoverErr, reqLog) {
+			if selectionRecovery.next(c, failedAccountIDs, lastFailoverErr, reqLog) {
 				continue
 			}
 			if len(failedAccountIDs) == 0 {
@@ -1798,7 +1798,7 @@ func (h *OpenAIGatewayHandler) Messages(c *gin.Context) {
 				zap.Int("excluded_account_count", len(failedAccountIDs)),
 			)
 			// Messages 原本沒有整池恢復；只在啟用過載恢復預算時加入，預算 0 維持舊行為。
-			if selectionRecovery.budget > 0 && selectionPoolHasUntriedAccount(err, failedAccountIDs) && selectionRecovery.next(c, failedAccountIDs, lastFailoverErr, reqLog) {
+			if selectionRecovery.budget > 0 && selectionRecovery.next(c, failedAccountIDs, lastFailoverErr, reqLog) {
 				continue
 			}
 			if len(failedAccountIDs) == 0 {

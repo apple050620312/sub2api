@@ -17,21 +17,28 @@ import (
 )
 
 // The first account sends payload and then loses its HTTP/2 stream after delay.
-func serveStreamReadFailover(t *testing.T, path string, accountCount int, payload string, delay time.Duration) (*httptest.ResponseRecorder, *preContentFailoverUpstream) {
+func serveStreamReadFailover(t *testing.T, path string, accountCount int, payload string, delay time.Duration, alwaysFail bool) (*httptest.ResponseRecorder, *preContentFailoverUpstream) {
 	t.Helper()
+	maxSwitches := 0
+	if alwaysFail {
+		maxSwitches = 1
+	}
 	return serveMessagesScenario(t, preContentFailoverScenario{
-		path:     path,
-		accounts: preContentAccounts(accountCount),
+		path:        path,
+		accounts:    preContentAccounts(accountCount),
+		maxSwitches: maxSwitches,
 		requestBody: `{"model":"gpt-5.4","messages":[{"role":"user","content":"` +
 			strings.Repeat("a", 70*1024) + `"}],"stream":true}`,
 		respond: func(call int) (*http.Response, error) {
-			if call > 1 {
+			if call > 1 && !alwaysFail {
 				return preContentSSEResponse(io.NopCloser(strings.NewReader(preContentHandlerSuccess))), nil
 			}
 			pr, pw := io.Pipe()
 			go func() {
 				_, _ = io.WriteString(pw, payload)
-				time.Sleep(delay)
+				if call == 1 {
+					time.Sleep(delay)
+				}
 				_ = pw.CloseWithError(errors.New("stream error: stream ID 5; INTERNAL_ERROR; received from peer"))
 			}()
 			return preContentSSEResponse(pr), nil
@@ -43,7 +50,7 @@ func TestOpenAIChatStreamReadErrorBeforeOutputSwitchesAccount(t *testing.T) {
 	for name, delay := range map[string]time.Duration{"nothing written": 0, "keepalive only": 2300 * time.Millisecond} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
-			rec, upstream := serveStreamReadFailover(t, "/v1/chat/completions", 2, preContentHandlerCreated, delay)
+			rec, upstream := serveStreamReadFailover(t, "/v1/chat/completions", 2, preContentHandlerCreated, delay, false)
 
 			body := rec.Body.String()
 			require.Equal(t, 2, upstream.calls(), "body: %q", body)
@@ -58,7 +65,7 @@ func TestOpenAIChatStreamReadErrorBeforeOutputSwitchesAccount(t *testing.T) {
 func TestOpenAIMessagesStreamReadErrorBeforeContentSwitchesAccount(t *testing.T) {
 	for name, delay := range map[string]time.Duration{"nothing written": 0, "ping only": 2300 * time.Millisecond} {
 		t.Run(name, func(t *testing.T) {
-			rec, upstream := serveStreamReadFailover(t, "/v1/messages", 2, preContentHandlerCreated, delay)
+			rec, upstream := serveStreamReadFailover(t, "/v1/messages", 2, preContentHandlerCreated, delay, false)
 
 			body := rec.Body.String()
 			require.Equal(t, 2, upstream.calls(), "body: %q", body)
@@ -72,13 +79,14 @@ func TestOpenAIMessagesStreamReadErrorBeforeContentSwitchesAccount(t *testing.T)
 }
 
 func TestOpenAIChatStreamReadErrorExhaustedKeepsStableCode(t *testing.T) {
+	// Exercise the final error after the fork's single-account recovery attempt.
 	for name, delay := range map[string]time.Duration{"nothing written": 0, "keepalive only": 2300 * time.Millisecond} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
-			rec, upstream := serveStreamReadFailover(t, "/v1/chat/completions", 1, preContentHandlerCreated, delay)
+			rec, upstream := serveStreamReadFailover(t, "/v1/chat/completions", 1, preContentHandlerCreated, delay, true)
 
 			body := rec.Body.String()
-			require.Equal(t, 1, upstream.calls(), "body: %q", body)
+			require.Equal(t, 2, upstream.calls(), "body: %q", body)
 			payload := body
 			if delay > 0 {
 				_, after, found := strings.Cut(body, "event: error\ndata: ")
@@ -96,7 +104,7 @@ func TestOpenAIChatStreamReadErrorExhaustedKeepsStableCode(t *testing.T) {
 
 func TestOpenAIChatStreamReadErrorAfterOutputDoesNotSwitchAccount(t *testing.T) {
 	rec, upstream := serveStreamReadFailover(t, "/v1/chat/completions", 2,
-		preContentHandlerCreated+`data: {"type":"response.output_text.delta","delta":"partial"}`+"\n\n", 0)
+		preContentHandlerCreated+`data: {"type":"response.output_text.delta","delta":"partial"}`+"\n\n", 0, false)
 
 	body := rec.Body.String()
 	require.Equal(t, 1, upstream.calls(), "body: %q", body)

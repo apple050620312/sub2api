@@ -30,20 +30,27 @@ func chatKeepaliveStallThenEnd(terminal string) *http.Response {
 	return preContentSSEResponse(pr)
 }
 
-// serveChatKeepaliveFailover stalls the first account past a keepalive, ends it
-// with terminal, and lets any later account succeed. The request is large enough
-// (>= 64 KiB) for the silent-refusal detector to hold back the role chunk, so the
-// keepalive is the only thing written.
-func serveChatKeepaliveFailover(t *testing.T, accountCount int, terminal string) (*httptest.ResponseRecorder, *preContentFailoverUpstream) {
+// serveChatKeepaliveFailover stalls the first account past a keepalive. The
+// request is large enough for the silent-refusal detector to hold back the role
+// chunk, so the keepalive is the only thing written before failover.
+func serveChatKeepaliveFailover(t *testing.T, accountCount int, terminal string, alwaysFail bool) (*httptest.ResponseRecorder, *preContentFailoverUpstream) {
 	t.Helper()
+	maxSwitches := 0
+	if alwaysFail {
+		maxSwitches = 1
+	}
 	return serveMessagesScenario(t, preContentFailoverScenario{
-		path:     "/v1/chat/completions",
-		accounts: preContentAccounts(accountCount),
+		path:        "/v1/chat/completions",
+		accounts:    preContentAccounts(accountCount),
+		maxSwitches: maxSwitches,
 		requestBody: `{"model":"gpt-5.4","messages":[{"role":"user","content":"` +
 			strings.Repeat("a", 70*1024) + `"}],"stream":true}`,
 		respond: func(call int) (*http.Response, error) {
 			if call == 1 {
 				return chatKeepaliveStallThenEnd(terminal), nil
+			}
+			if alwaysFail {
+				return preContentSSEResponse(io.NopCloser(strings.NewReader(preContentHandlerCreated + terminal))), nil
 			}
 			return preContentSSEResponse(io.NopCloser(strings.NewReader(preContentHandlerSuccess))), nil
 		},
@@ -59,7 +66,7 @@ func TestOpenAIChatFailsOverAfterKeepaliveOnlyWrite(t *testing.T) {
 		{name: "silent refusal", terminal: chatKeepaliveEmptyStop},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
-			rec, upstream := serveChatKeepaliveFailover(t, 2, tt.terminal)
+			rec, upstream := serveChatKeepaliveFailover(t, 2, tt.terminal, false)
 
 			body := rec.Body.String()
 			require.Equal(t, 2, upstream.calls(), "body: %q", body)
@@ -72,13 +79,25 @@ func TestOpenAIChatFailsOverAfterKeepaliveOnlyWrite(t *testing.T) {
 }
 
 func TestOpenAIChatKeepaliveThenFailoverExhaustedEndsWithSSEError(t *testing.T) {
-	rec, upstream := serveChatKeepaliveFailover(t, 1, preContentHandlerFailed)
+	// The fork retries a transient failure after exhausting a single-account pool.
+	// Keep the upstream failing until the configured switch limit is reached.
+	rec, upstream := serveChatKeepaliveFailover(t, 1, preContentHandlerFailed, true)
 
 	body := rec.Body.String()
-	require.Equal(t, 1, upstream.calls(), "body: %q", body)
+	require.Equal(t, 2, upstream.calls(), "body: %q", body)
 	require.True(t, strings.HasPrefix(body, ":\n\n"), "body: %q", body)
 	require.Contains(t, body, "event: error\ndata: {")
 	requireNoBareJSONLine(t, body)
+}
+
+func TestOpenAIChatKeepaliveSingleAccountCanRecover(t *testing.T) {
+	rec, upstream := serveChatKeepaliveFailover(t, 1, preContentHandlerFailed, false)
+	body := rec.Body.String()
+	require.Equal(t, 2, upstream.calls(), "body: %q", body)
+	require.True(t, strings.HasPrefix(body, ":\n\n"), "body: %q", body)
+	require.Contains(t, body, "answer from second account")
+	require.NotContains(t, body, "event: error")
+	require.Equal(t, 1, strings.Count(body, "data: [DONE]"), "body: %q", body)
 }
 
 func requireNoBareJSONLine(t *testing.T, body string) {
