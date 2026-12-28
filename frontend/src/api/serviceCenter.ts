@@ -74,14 +74,14 @@ export async function getDynamic5hPressure(): Promise<Dynamic5hUserStatus> {
   return data
 }
 
-// 號池壓力歷史的一個區間彙總：pressure／raw_pressure 為平均值，max_pressure 為區間最高。
+// 号池压力历史的一个区间汇总：pressure／raw_pressure 为平均值，max_pressure 为区间最高。
 export interface Dynamic5hPressureHistoryPoint {
   at: string
   pressure: number
   max_pressure: number
   raw_pressure: number
   peak: boolean
-  /** 號池總覽的 5 小時／7 天平均用量（0–100），開始紀錄前的資料為 null。 */
+  /** 号池总览的 5 小时／7 天平均用量（0–100），开始记录前的数据为 null。 */
   five_hour_used_percent?: number | null
   seven_day_used_percent?: number | null
 }
@@ -115,7 +115,7 @@ export interface WeeklyUsageRanking {
   updated_at: string
 }
 
-/** 有效訂閱的本週已用額度排行，資料與管理員的訂閱管理一致。 */
+/** 有效订阅的本周已用额度排行，数据与管理员的订阅管理一致。 */
 export async function getWeeklyUsageRanking(page = 1): Promise<WeeklyUsageRanking> {
   const { data } = await apiClient.get<WeeklyUsageRanking>('/user/weekly-usage-ranking', { params: { page } })
   return data

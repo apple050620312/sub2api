@@ -33,7 +33,7 @@ const (
 )
 
 var (
-	errTelegramForwardConfig = infraerrors.BadRequest("TELEGRAM_FORWARD_INVALID", "請設定有效的 Telegram 頻道與 Discord Webhook")
+	errTelegramForwardConfig = infraerrors.BadRequest("TELEGRAM_FORWARD_INVALID", "请设置有效的 Telegram 频道与 Discord Webhook")
 	discordWebhookPath       = regexp.MustCompile(`^/api(?:/v[0-9]+)?/webhooks/[0-9]+/[A-Za-z0-9._-]+$`)
 )
 
@@ -278,7 +278,7 @@ func (s *TelegramDiscordForwardService) UpdateConfig(ctx context.Context, input 
 	defer s.mu.Unlock()
 	release, acquired := tryAcquireSingletonLeaderLock(ctx, s.lock, s.db, telegramForwardLockKey, s.owner+":config", telegramForwardTimeout+time.Minute)
 	if !acquired {
-		return nil, infraerrors.Conflict("TELEGRAM_FORWARD_BUSY", "Telegram 轉發正在處理訊息，請稍後再儲存")
+		return nil, infraerrors.Conflict("TELEGRAM_FORWARD_BUSY", "Telegram 转发正在处理消息，请稍后再保存")
 	}
 	defer release()
 	cfg, err := s.loadConfig(ctx)
@@ -443,7 +443,7 @@ func (s *TelegramDiscordForwardService) forwardChannel(ctx context.Context, cfg 
 					return ctx.Err()
 				}
 				translated = "（Google 翻譯暫時無法使用，以下為原文）\n" + text
-				entry.LastError = "Google 翻譯暫時無法使用，已轉發原文"
+				entry.LastError = "Google 翻译暂时无法使用，已转发原文"
 			}
 		} else {
 			translated = "（此貼文沒有文字，請開啟原文查看。）"
@@ -461,7 +461,7 @@ func (s *TelegramDiscordForwardService) forwardChannel(ctx context.Context, cfg 
 		}
 	}
 	if readErr != nil {
-		return errors.New("讀取 Telegram 頻道失敗，稍後重試")
+		return errors.New("读取 Telegram 频道失败，稍后重试")
 	}
 	return nil
 }
@@ -512,7 +512,7 @@ func telegramForwardText(fragment string) string {
 func (s *TelegramDiscordForwardService) deliverPending(ctx context.Context, cfg TelegramDiscordForwardConfig, state *telegramDiscordForwardState, channel string, entry *TelegramDiscordForwardChannel) error {
 	pending := entry.Pending
 	if pending.PostID <= 0 || pending.NextPart < 0 || pending.NextPart > len(pending.Chunks) || len(pending.Chunks) == 0 {
-		return errors.New("轉發進度無效")
+		return errors.New("转发进度无效")
 	}
 	for pending.NextPart < len(pending.Chunks) {
 		content := fmt.Sprintf("**@%s**\n%s\nhttps://t.me/%s/%d", channel, pending.Chunks[pending.NextPart], channel, pending.PostID)
@@ -522,17 +522,17 @@ func (s *TelegramDiscordForwardService) deliverPending(ctx context.Context, cfg 
 		}
 		req, err := http.NewRequestWithContext(ctx, http.MethodPost, cfg.WebhookURL, bytes.NewReader(payload))
 		if err != nil {
-			return errors.New("無效的 Discord Webhook 設定")
+			return errors.New("无效的 Discord Webhook 设置")
 		}
 		req.Header.Set("Content-Type", "application/json")
 		resp, err := s.client.Do(req)
 		if err != nil {
-			return errors.New("無法連線至 Discord Webhook，稍後重試")
+			return errors.New("无法连接至 Discord Webhook，稍后重试")
 		}
 		_, _ = io.Copy(io.Discard, io.LimitReader(resp.Body, 4096))
 		_ = resp.Body.Close()
 		if resp.StatusCode < 200 || resp.StatusCode >= 300 {
-			return telegramForwardRedactedError{message: fmt.Sprintf("Discord Webhook 回應 HTTP %d，稍後重試", resp.StatusCode)}
+			return telegramForwardRedactedError{message: fmt.Sprintf("Discord Webhook 响应 HTTP %d，稍后重试", resp.StatusCode)}
 		}
 		pending.NextPart++
 		state.Channels[channel] = *entry
@@ -551,7 +551,7 @@ func (s *TelegramDiscordForwardService) translate(ctx context.Context, text stri
 	for _, chunk := range splitTextUTF16(text, 600) {
 		endpoint, err := url.Parse(s.translationURL)
 		if err != nil {
-			return "", errors.New("翻譯服務網址無效（Google）")
+			return "", errors.New("翻译服务地址无效（Google）")
 		}
 		query := endpoint.Query()
 		query.Set("client", "gtx")
@@ -564,27 +564,27 @@ func (s *TelegramDiscordForwardService) translate(ctx context.Context, text stri
 		req, err := http.NewRequestWithContext(requestCtx, http.MethodGet, endpoint.String(), nil)
 		if err != nil {
 			cancel()
-			return "", errors.New("無法建立 Google 翻譯請求")
+			return "", errors.New("无法建立 Google 翻译请求")
 		}
 		resp, err := s.client.Do(req)
 		if err != nil {
 			cancel()
-			return "", errors.New("翻譯服務連線失敗（Google）")
+			return "", errors.New("翻译服务连接失败（Google）")
 		}
 		var result []json.RawMessage
 		if resp.StatusCode == http.StatusOK {
 			err = json.NewDecoder(io.LimitReader(resp.Body, 256<<10)).Decode(&result)
 		} else {
-			err = fmt.Errorf("翻譯服務 HTTP %d（Google）", resp.StatusCode)
+			err = fmt.Errorf("翻译服务 HTTP %d（Google）", resp.StatusCode)
 		}
 		_ = resp.Body.Close()
 		cancel()
 		if err != nil || len(result) == 0 {
-			return "", errors.New("翻譯服務未回傳有效結果（Google）")
+			return "", errors.New("翻译服务未返回有效结果（Google）")
 		}
 		var sentences [][]json.RawMessage
 		if err := json.Unmarshal(result[0], &sentences); err != nil || len(sentences) == 0 {
-			return "", errors.New("翻譯服務未回傳有效結果（Google）")
+			return "", errors.New("翻译服务未返回有效结果（Google）")
 		}
 		before := translated.Len()
 		for _, sentence := range sentences {
@@ -597,7 +597,7 @@ func (s *TelegramDiscordForwardService) translate(ctx context.Context, text stri
 			}
 		}
 		if translated.Len() == before {
-			return "", errors.New("翻譯服務未回傳文字（Google）")
+			return "", errors.New("翻译服务未返回文字（Google）")
 		}
 	}
 	return translated.String(), nil
@@ -629,14 +629,14 @@ func splitTextUTF16(text string, limit int) []string {
 
 func (s *CodexResetWatchService) GetTelegramForward(ctx context.Context) (*TelegramDiscordForwardOverview, error) {
 	if s == nil || s.forward == nil {
-		return nil, errors.New("轉發服務未啟用（Telegram）")
+		return nil, errors.New("转发服务未启用（Telegram）")
 	}
 	return s.forward.GetOverview(ctx)
 }
 
 func (s *CodexResetWatchService) UpdateTelegramForward(ctx context.Context, input TelegramDiscordForwardInput) (*TelegramDiscordForwardOverview, error) {
 	if s == nil || s.forward == nil {
-		return nil, errors.New("轉發服務未啟用（Telegram）")
+		return nil, errors.New("转发服务未启用（Telegram）")
 	}
 	return s.forward.UpdateConfig(ctx, input)
 }

@@ -14,7 +14,7 @@
         <button role="tab" :aria-selected="tab === 'setup'" :class="tab === 'setup' ? 'btn btn-primary' : 'btn btn-secondary'" @click="tab = 'setup'">{{ t('serviceCenter.setupTitle') }}</button>
         <button role="tab" :aria-selected="tab === 'usage'" :class="tab === 'usage' ? 'btn btn-primary' : 'btn btn-secondary'" @click="tab = 'usage'">{{ t('dynamic5h.title') }}</button>
         <button role="tab" :aria-selected="tab === 'pool'" :class="tab === 'pool' ? 'btn btn-primary' : 'btn btn-secondary'" @click="tab = 'pool'">号池总览</button>
-        <button role="tab" :aria-selected="tab === 'ranking'" :class="tab === 'ranking' ? 'btn btn-primary' : 'btn btn-secondary'" @click="openRanking">週額度排行</button>
+        <button role="tab" :aria-selected="tab === 'ranking'" :class="tab === 'ranking' ? 'btn btn-primary' : 'btn btn-secondary'" @click="openRanking">周额度排行</button>
       </div>
       <div v-show="tab === 'usage'" class="space-y-8" role="tabpanel">
       <div v-if="loading && !status" class="flex justify-center py-16"><LoadingSpinner /></div>
@@ -256,18 +256,18 @@
     </div>
       </div>
       <div v-if="tab === 'ranking'" role="tabpanel" class="card p-6">
-        <div class="flex flex-wrap items-start justify-between gap-4"><div><h2 class="font-semibold">本週已用額度排行</h2><p class="mt-2 text-sm text-gray-500">與訂閱管理相同，顯示每個有效訂閱本週已用的額度（美元），週期已重置的顯示為 $0.00。</p><p v-if="ranking" class="mt-2 text-xs text-gray-500">資料時間：{{ new Date(ranking.updated_at).toLocaleString('zh-TW', { hour12: false }) }}</p></div><button class="btn btn-secondary" :disabled="rankingLoading" @click="loadRanking(ranking?.page ?? 1)">重新整理</button></div>
-        <p v-if="rankingError" role="alert" class="mt-5 text-sm text-red-600">載入排行失敗，請重新整理。</p>
+        <div class="flex flex-wrap items-start justify-between gap-4"><div><h2 class="font-semibold">本周已用额度排行</h2><p class="mt-2 text-sm text-gray-500">与订阅管理相同，显示每个有效订阅本周已用的额度（美元），周期已重置的显示为 $0.00。</p><p v-if="ranking" class="mt-2 text-xs text-gray-500">数据时间：{{ new Date(ranking.updated_at).toLocaleString('zh-CN', { hour12: false }) }}</p></div><button class="btn btn-secondary" :disabled="rankingLoading" @click="loadRanking(ranking?.page ?? 1)">刷新</button></div>
+        <p v-if="rankingError" role="alert" class="mt-5 text-sm text-red-600">加载排行失败，请刷新。</p>
         <div v-if="rankingLoading && !ranking" class="flex justify-center py-12"><LoadingSpinner /></div>
         <DataTable v-else-if="ranking" class="mt-5" :columns="rankingColumns" :data="ranking.items" row-key="rank">
-          <template #empty><p class="py-4 text-center text-sm text-gray-500">目前沒有使用紀錄。</p></template>
-          <template #cell-username="{ value }">{{ value || '匿名使用者' }}</template>
+          <template #empty><p class="py-4 text-center text-sm text-gray-500">目前没有使用记录。</p></template>
+          <template #cell-username="{ value }">{{ value || '匿名用户' }}</template>
           <template #cell-weekly_usage_usd="{ value, row }">${{ value.toFixed(2) }}<template v-if="row.weekly_limit_usd != null"> / ${{ row.weekly_limit_usd.toFixed(2) }}</template></template>
         </DataTable>
         <div v-if="ranking && (ranking.page > 1 || ranking.has_more)" class="mt-6 flex items-center justify-end gap-3 text-sm">
-          <button class="btn btn-secondary" :disabled="rankingLoading || ranking.page <= 1" @click="loadRanking(ranking.page - 1)">上一頁</button>
-          <span class="text-gray-500">第 {{ ranking.page }} 頁</span>
-          <button class="btn btn-secondary" :disabled="rankingLoading || !ranking.has_more" @click="loadRanking(ranking.page + 1)">下一頁</button>
+          <button class="btn btn-secondary" :disabled="rankingLoading || ranking.page <= 1" @click="loadRanking(ranking.page - 1)">上一页</button>
+          <span class="text-gray-500">第 {{ ranking.page }} 页</span>
+          <button class="btn btn-secondary" :disabled="rankingLoading || !ranking.has_more" @click="loadRanking(ranking.page + 1)">下一页</button>
         </div>
       </div>
     </div>
@@ -503,7 +503,7 @@ const setupWindows = computed(() => [
 const ranking = ref<WeeklyUsageRanking | null>(null)
 const rankingLoading = ref(false)
 const rankingError = ref(false)
-const rankingColumns = [{ key: 'username', label: '使用者名稱' }, { key: 'group_name', label: '分組' }, { key: 'weekly_usage_usd', label: '已用額度' }]
+const rankingColumns = [{ key: 'username', label: '用户名称' }, { key: 'group_name', label: '分组' }, { key: 'weekly_usage_usd', label: '已用额度' }]
 const loadRanking = async (page: number) => { if (rankingLoading.value) return; rankingLoading.value = true; rankingError.value = false; try { ranking.value = await getWeeklyUsageRanking(page) } catch { rankingError.value = true } finally { rankingLoading.value = false } }
 function openRanking() { if (tab.value !== 'ranking') { tab.value = 'ranking'; void loadRanking(1) } }
 const loading = ref(false)
@@ -574,7 +574,7 @@ function refreshCenter() {
 
 ChartJS.register(CategoryScale, LinearScale, PointElement, LineElement, Tooltip, Legend, Filler)
 
-// 壓力歷史：預設最近 24 小時；自選日期時從開始日 0 點到結束日 24 點（未來部分由後端截掉）。
+// 压力历史：默认最近 24 小时；自选日期时从开始日 0 点到结束日 24 点（未来部分由后端截掉）。
 const HOUR_MS = 3_600_000
 const localDate = (d: Date) => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`
 const historyPreset = ref<string | null>('last24Hours')
@@ -594,7 +594,7 @@ function historyRange(preset = historyPreset.value, startDate = historyStartDate
   return { start, end }
 }
 
-// 號池用量歷史：和壓力歷史同一個 API，但有自己的時間範圍。
+// 号池用量历史：和压力历史同一个 API，但有自己的时间范围。
 const poolHistoryPreset = ref<string | null>('last24Hours')
 const poolHistoryStartDate = ref(localDate(new Date(Date.now() - 24 * HOUR_MS)))
 const poolHistoryEndDate = ref(localDate(new Date()))
@@ -649,7 +649,7 @@ const historyLabel = (value: string, history: Dynamic5hPressureHistory) => {
   return spanMs > 24 * HOUR_MS ? `${day} ${time}` : time
 }
 
-// 圖表顏色優先取面板主題的 --design-* token，未啟用自訂主題時退回 Tailwind 色；切換深淺色時重新取色。
+// 图表颜色优先取面板主题的 --design-* token，未启用自定义主题时退回 Tailwind 色；切换深浅色时重新取色。
 const chartThemeVersion = ref(0)
 let chartThemeObserver: MutationObserver | null = null
 function chartThemeColors() {
@@ -665,7 +665,7 @@ function chartThemeColors() {
     grid: token('--design-line', dark ? '#374151' : '#e5e7eb'),
   }
 }
-// 只有 #rrggbb 能直接加上透明度；其他寫法（rgb()、具名色）改用固定的淡色底。
+// 只有 #rrggbb 能直接加上透明度；其他写法（rgb()、具名色）改用固定的淡色底。
 const translucent = (color: string) => /^#[0-9a-f]{6}$/i.test(color) ? `${color}22` : 'rgba(148, 163, 184, 0.13)'
 
 const historyChartData = computed(() => {

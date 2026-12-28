@@ -1,50 +1,51 @@
-# 這裡紀錄簡要開發歷程、須注意事項、交接事項、項目規範
+# 这里记录简要开发历程、须注意事项、交接事项、项目规范
 
-## 開發歷程
+## 开发历程
 
-- `main` 已同步原上游 `Wei-Shaw/sub2api` 的 `v0.2.30`，同步提交為 `439398e`。
-- 2026-12-21 再同步上游 `v0.2.31`（含 graceful reload）；fork 的背景服務停止步驟接在 `provideAppLifecycle` 的 `backgroundSteps`。
-- 同步前的版本保存在 `backup-pre-v0.2.30-20261218`，並已推送到 fork。
-- fork 的服務中心功能集中在 `/service-center` 與 `/admin/service-center`；管理員服務管理頁包含 5 小時用量、帳號／Discord／引導配置、訂閱管理與外觀設定。
-- 舊的 Discord 重置監測已從產品介面與啟動流程移除，歷史資料表與舊服務檔案只作為資料相容紀錄，不要重新接回。使用者已於 2026-12-20 要求以 Telegram 頻道重新推出自動重置：新版為 `CodexResetWatchService`，讀取 `willcodexreset`、`codex_resets`、`aisenteylab`、`codexresetalerts` 四個頻道（各 10 分鐘一次、彼此錯開），至少 2 個頻道確認直接用量重置才建立延遲執行、可取消的預約重置（見 `docs/subscription-reset-schedules.md`）；重置卡與預告不觸發，判斷不使用模型。
-- 號池壓力值（`dynamic_5h_pressure.go`）的尖峰狀態會啟用 5 小時限額。2026-12-21 依使用者要求避免額度快恢復前壓力虛高：暫時無法使用的帳號仍計入容量並在解除時加回、恢復額度依各自時間計入、需求只看目前可用帳號；背景每分鐘寫入 `dynamic_5h_pressure_history`（保留 30 天），服務中心顯示可選時間的壓力歷史圖（見 `deploy/SERVICE_CENTER.md`）。
-- 2026-12-29 依使用者要求：GPT-6.3 Astra 改回 6.2 的 1/3（啟動時 v3 回算，見 `docs/gpt63-astra-recalc.md`）；號池總覽的預計恢復列出所有未恢復帳號，並新增 5 小時／7 天平均用量歷史圖（壓力歷史表的 `pool_5h_used_percent`／`pool_7d_used_percent`）；舊的近 7 天使用額度排行已移除，改為依訂閱管理資料的「週額度排行」（`/user/weekly-usage-ranking`）。
-- `OpenAIQuotaRefreshService` 每分鐘以 `/wham/usage`（只讀、不耗額度）讀取所有啟用中的 OpenAI OAuth 帳號 5h／7d 用量並寫回帳號，不要改成 `/responses` 探測請求。
-- 管理員自訂 CSS 使用設定鍵 `panel_custom_css`，由 `/api/v1/settings/custom.css` 提供給所有面板訪客；編輯器位於服務管理的「外觀」頁，支援多檔案、各自啟用與排序。
-- 內建 CSS 主題放在 `backend/internal/service/assets/panel-design-theme.css`，根據使用者提供的深色與淺色設計稿製作，中文使用 Noto Sans SC，首次提供時預設停用；升級舊單檔設定時必須保留原樣式。
-- 更新內建主題時只可自動替換內容與已知舊版完全一致的預設檔，保留使用者自行修改或刪除的內容及檔案順序與啟用狀態。
-- 服務中心重構必須保留原有引導、帳號重新授權與詳情、API Key 選擇／建立、CC Switch 匯入、用量排行及分頁；服務管理必須保留 Discord 綁定、帳號分配、訂閱檔位與同平台分組切換。舊 Discord 重置監測是使用者明確要求移除的例外，已由 Telegram 自動同步取代。
+- `main` 已同步原上游 `Wei-Shaw/sub2api` 的 `v0.2.30`，同步提交为 `439398e`。
+- 2026-12-21 再同步上游 `v0.2.31`（含 graceful reload）；fork 的背景服务停止步骤接在 `provideAppLifecycle` 的 `backgroundSteps`。
+- 同步前的版本保存在 `backup-pre-v0.2.30-20261218`，并已推送到 fork。
+- fork 的服务中心功能集中在 `/service-center` 与 `/admin/service-center`；管理员服务管理页包含 5 小时用量、账号／Discord／引导配置、订阅管理与外观设置。
+- 旧的 Discord 重置监测已从产品界面与启动流程移除，历史数据表与旧服务文件只作为数据兼容记录，不要重新接回。用户已于 2026-12-20 要求以 Telegram 频道重新推出自动重置：新版为 `CodexResetWatchService`，读取 `willcodexreset`、`codex_resets`、`aisenteylab`、`codexresetalerts` 四个频道（各 10 分钟一次、彼此错开），至少 2 个频道确认直接用量重置才建立延迟执行、可取消的预约重置（见 `docs/subscription-reset-schedules.md`）；重置卡与预告不触发，判断不使用模型。
+- 号池压力值（`dynamic_5h_pressure.go`）的尖峰状态会启用 5 小时限额。2026-12-21 依用户要求避免额度快恢复前压力虚高：暂时无法使用的账号仍计入容量并在解除时加回、恢复额度依各自时间计入、需求只看目前可用账号；背景每分钟写入 `dynamic_5h_pressure_history`（保留 30 天），服务中心显示可选时间的压力历史图（见 `deploy/SERVICE_CENTER.md`）。
+- 2026-12-29 依用户要求：GPT-6.3 Astra 改回 6.2 的 1/3（启动时 v3 回算，见 `docs/gpt63-astra-recalc.md`）；号池总览的预计恢复列出所有未恢复账号，并新增 5 小时／7 天平均用量历史图（压力历史表的 `pool_5h_used_percent`／`pool_7d_used_percent`）；旧的近 7 天使用额度排行已移除，改为依订阅管理数据的「周额度排行」（`/user/weekly-usage-ranking`）。
+- `OpenAIQuotaRefreshService` 每分钟以 `/wham/usage`（只读、不耗额度）读取所有启用中的 OpenAI OAuth 账号 5h／7d 用量并写回账号，不要改成 `/responses` 探测请求。
+- 管理员自定义 CSS 使用设置键 `panel_custom_css`，由 `/api/v1/settings/custom.css` 提供给所有面板访客；编辑器位于服务管理的「外观」页，支持多文件、各自启用与排序。
+- 内建 CSS 主题放在 `backend/internal/service/assets/panel-design-theme.css`，根据用户提供的深色与浅色设计稿制作，中文使用 Noto Sans SC，首次提供时默认停用；升级旧单档设置时必须保留原样式。
+- 更新内建主题时只可自动替换内容与已知旧版完全一致的默认档，保留用户自行修改或删除的内容及文件顺序与启用状态。
+- 服务中心重构必须保留原有引导、账号重新授权与详情、API Key 选择／建立、CC Switch 导入、用量排行及分页；服务管理必须保留 Discord 绑定、账号分配、订阅档位与同平台分组切换。旧 Discord 重置监测是用户明确要求移除的例外，已由 Telegram 自动同步取代。
 
-## 須注意事項
+## 须注意事项
 
-- 服務中心的自動訂閱只管理 `notes` 以 `onboarding-managed:` 開頭的訂閱；手動購買的訂閱必須保留。
-- 綁定、解除綁定、暫停、恢復與刪除帳號都必須經過 `ServiceCenterService.mutateUser`，在同一交易內重新計算帳號等值與訂閱狀態。
-- 修改自動訂閱對帳時，必須維持平台鎖、使用者列鎖、帳號列鎖的順序，避免與訂閱指派流程死鎖。
-- 同平台若已有其他手動訂閱，不得覆蓋該訂閱；自動訂閱變更檔位時須保留原有用量和到期時間，並同步處理 API Key 所屬分組。
-- 自訂 CSS 最多 64 個檔案，每檔上限 256 KiB、總計 1 MiB；樣式由上而下載入，須保留舊版單檔設定的相容性。所有已啟用 CSS 都套用到整個面板；不可將內容當作 HTML 或 JavaScript 執行。
-- CSS 編輯器必須保留預覽、匯出、還原連結與 `disable_custom_css=1` 救援流程。
-- 優先使用既有元件與共用 class，例如 `DataTable`、`Select`、`Input`、`TextArea`、`Toggle`、`BaseDialog`、`Pagination`、`StatusBadge`；不要為相同用途新增元件。
-- 修改 Vue 元件時要同時檢查中英文 locale、行動版 DataTable 呈現與既有測試 stub。
-- 服務中心與服務管理的用量控件須保持較大的可讀尺寸，使用既有 `UsageProgressBar` 的 `size="large"`，其他頁面的預設尺寸不變。
+- 服务中心的自动订阅只管理 `notes` 以 `onboarding-managed:` 开头的订阅；手动购买的订阅必须保留。
+- 绑定、解除绑定、暂停、恢复与删除账号都必须经过 `ServiceCenterService.mutateUser`，在同一交易内重新计算账号等值与订阅状态。
+- 修改自动订阅对账时，必须维持平台锁、用户列锁、账号列锁的顺序，避免与订阅指派流程死锁。
+- 同平台若已有其他手动订阅，不得覆盖该订阅；自动订阅变更档位时须保留原有用量和到期时间，并同步处理 API Key 所属分组。
+- 自定义 CSS 最多 64 个文件，每档上限 256 KiB、总计 1 MiB；样式由上而下加载，须保留旧版单档设置的兼容性。所有已启用 CSS 都套用到整个面板；不可将内容当作 HTML 或 JavaScript 执行。
+- CSS 编辑器必须保留预览、导出、还原链接与 `disable_custom_css=1` 救援流程。
+- 优先使用既有元件与共用 class，例如 `DataTable`、`Select`、`Input`、`TextArea`、`Toggle`、`BaseDialog`、`Pagination`、`StatusBadge`；不要为相同用途新增元件。
+- 修改 Vue 元件时要同时检查中英文 locale、行动版 DataTable 呈现与既有测试 stub。
+- 服务中心与服务管理的用量控件须保持较大的可读尺寸，使用既有 `UsageProgressBar` 的 `size="large"`，其他页面的默认尺寸不变。
 
-## 交接事項
+## 交接事项
 
-- 目前工作分支是 `main`。未合併的 `integrate-klno` 與 `feat/codex-executor-cliproxyapi` 仍保留，除非確認內容不再需要，否則不要刪除。
+- 目前工作分支是 `main`。未合并的 `integrate-klno` 与 `feat/codex-executor-cliproxyapi` 仍保留，除非确认内容不再需要，否则不要删除。
 - `upstream` 指向 `https://github.com/Wei-Shaw/sub2api.git`；`klno-upstream` 指向 KlN-4096 fork。
-- 服務管理頁的訂閱管理使用既有 `/admin/subscriptions` API，群組切換使用 `/admin/subscriptions/:id/switch-group`。
-- 部署目標是正式主機的 `/root/sub2api-deploy`（以 `update-ghcr.sh` 指定 Feature Image 的 digest）。使用者已於 2026-12-21 授權：推送後 `Feature Image` 建置成功就直接部署，不必等一般 CI、也不必再詢問。正式資料庫仍只做唯讀查詢，修改資料或設定前要先確認。
-- 推送前需確認 `git status` 乾淨、`main` 沒有意外重置。
-- 本機只跑關鍵測試：新增或修改的測試、受影響的測試案例（`go test -run`、相關 Vitest spec）、`go build`／`go vet` 與前端 typecheck。不要在本機等完整測試套件（例如整個 `internal/service` 套件要好幾分鐘）；推送後交給 GitHub Actions 的 CI 跑完整測試，CI 失敗再依失敗工作補跑與修正。
-- 推送 `main` 後監看 `Feature Image` workflow，成功即部署並回報；一般 CI 在背景跑，失敗時再依失敗工作修正並重新部署。
+- 服务管理页的订阅管理使用既有 `/admin/subscriptions` API，群组切换使用 `/admin/subscriptions/:id/switch-group`。
+- 部署目标是正式主机的 `/root/sub2api-deploy`（以 `update-ghcr.sh` 指定 Feature Image 的 digest）。用户已于 2026-12-21 授权：推送后 `Feature Image` 建置成功就直接部署，不必等一般 CI、也不必再询问。正式数据库仍只做唯读查询，修改数据或设置前要先确认。
+- 推送前需确认 `git status` 干净、`main` 没有意外重置。
+- 本机只跑关键测试：新增或修改的测试、受影响的测试案例（`go test -run`、相关 Vitest spec）、`go build`／`go vet` 与前端 typecheck。不要在本机等完整测试套件（例如整个 `internal/service` 套件要好几分钟）；推送后交给 GitHub Actions 的 CI 跑完整测试，CI 失败再依失败工作补跑与修正。
+- 推送 `main` 后监看 `Feature Image` workflow，成功即部署并回报；一般 CI 在背景跑，失败时再依失败工作修正并重新部署。
 
-## 項目規範
+## 项目规范
 
-- 所有產品變更先在 `main` 完成，commit 訊息使用清楚的 Conventional Commit 風格。
-- 每次更改結束前必須 commit 並 push；這是專案使用者明確授權的流程。
-- 不要把密碼、token、OAuth secret 或部署主機憑證寫入 repository、測試輸出或文件。
-- 專案文件使用中文；`docs/custom-css.md` 是管理員及主題作者的自訂 CSS 操作說明。
-- 任何會改變公開 API、資料表或設定鍵的變更，都要同步更新型別、文件、測試與部署說明。
-- 破壞性資料庫操作必須提供遷移與回復策略；不要直接刪除生產資料。
-- 所有新增的 fork 自訂前端功能只能放在服務中心（`/service-center`）或服務管理（`/admin/service-center`）頁面，不要加到上游原有頁面（例如 `/admin/subscriptions`），以降低與上游同步時的衝突。
-- 服務頁只使用既有 Sub2API 元件；不要新增 `components/service` 專用元件。頁面需要的組合直接使用既有 `DataTable`、`Select`、`Input`、`TextArea`、`Toggle`、`BaseDialog`、`ConfirmDialog`、`Pagination`、`StatusBadge`、`UsageProgressBar` 等元件。
-- 重構時先比對既有功能與測試，將仍需要的行為及測試遷移到新頁面；不得因更換元件而直接刪除仍有效的功能或測試。
+- 所有产品变更先在 `main` 完成，commit 消息使用清楚的 Conventional Commit 风格。
+- 每次更改结束前必须 commit 并 push；这是项目用户明确授权的流程。
+- 不要把密码、token、OAuth secret 或部署主机凭证写入 repository、测试输出或文件。
+- 项目文件使用中文；`docs/custom-css.md` 是管理员及主题作者的自定义 CSS 操作说明。
+- 项目内所有中文一律使用简体中文：产品界面文字、后端返回给用户的消息、代码注释、测试说明与文档（含本文件）。新增或修改内容都用简体，发现繁体就改成简体；用词也用大陆习惯（账号、用户、设置、返回、数据）。例外：用于匹配外部数据的字串（例如 `codex_reset_watch.go` 的 Telegram 频道关键词、`telegram_discord_forward.go` 的繁体翻译输出）、语言名称（如「日本語」）、逐字引用的外部原文、`README_JA.md`、受 checksum 保护的已执行迁移文件（`backend/migrations/`）与以 hash 比对的内建主题 CSS 及其 `testdata` 快照。上游原有的简体文字不要只为改用词而修改，以免增加同步冲突。commit message 仍用英文。
+- 任何会改变公开 API、数据表或设置键的变更，都要同步更新型别、文件、测试与部署说明。
+- 破坏性数据库操作必须提供迁移与回复策略；不要直接删除生产数据。
+- 所有新增的 fork 自定义前端功能只能放在服务中心（`/service-center`）或服务管理（`/admin/service-center`）页面，不要加到上游原有页面（例如 `/admin/subscriptions`），以降低与上游同步时的冲突。
+- 服务页只使用既有 Sub2API 元件；不要新增 `components/service` 专用元件。页面需要的组合直接使用既有 `DataTable`、`Select`、`Input`、`TextArea`、`Toggle`、`BaseDialog`、`ConfirmDialog`、`Pagination`、`StatusBadge`、`UsageProgressBar` 等元件。
+- 重构时先比对既有功能与测试，将仍需要的行为及测试迁移到新页面；不得因更换元件而直接删除仍有效的功能或测试。

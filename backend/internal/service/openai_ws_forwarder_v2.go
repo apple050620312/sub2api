@@ -683,7 +683,7 @@ readLoop:
 			}
 		}
 
-		// 帳號不支援語音輸入：尚未回傳任何內容時換帳號，不影響帳號健康度。
+		// 账号不支持语音输入：尚未返回任何内容时换账号，不影响账号健康度。
 		if !wroteDownstream && !clientDisconnected && (eventType == "error" || eventType == "response.failed") {
 			audioMessage := gjson.GetBytes(message, "error.message").String()
 			if eventType == "response.failed" {

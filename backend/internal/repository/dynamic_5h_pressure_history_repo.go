@@ -21,7 +21,7 @@ ON CONFLICT (sampled_at) DO NOTHING`,
 	return err
 }
 
-// ListDynamic5hPressureHistory 以 start 為起點切成固定長度的區間彙總，區間內沒有資料就不回傳。
+// ListDynamic5hPressureHistory 以 start 为起点切成固定长度的区间汇总，区间内没有数据就不返回。
 func (r *dynamic5hPolicyRepository) ListDynamic5hPressureHistory(ctx context.Context, start, end time.Time, bucket time.Duration) ([]service.Dynamic5hPressureHistoryPoint, error) {
 	rows, err := r.db.QueryContext(ctx, `SELECT date_bin($3::interval, sampled_at, $1) AS bucket,
        AVG(pressure), MAX(pressure), AVG(raw_pressure), BOOL_OR(peak),
@@ -60,7 +60,7 @@ func (r *dynamic5hPolicyRepository) PruneDynamic5hPressureHistory(ctx context.Co
 	return result.RowsAffected()
 }
 
-// nullableFloat 讓 nil 寫成 SQL NULL。
+// nullableFloat 让 nil 写成 SQL NULL。
 func nullableFloat(value *float64) any {
 	if value == nil {
 		return nil

@@ -46,8 +46,8 @@ type Dynamic5hPressureStatus struct {
 	Stale                      bool                   `json:"stale"`
 	CapacityRecoveringNextHour float64                `json:"capacity_recovering_next_hour"`
 	ExcludedAccountCount       int                    `json:"excluded_account_count"`
-	// BlockedAccountCount 是計入壓力值、但目前暫時無法使用（限流、過載、暫停調度、
-	// 7 天用滿）的帳號數；它們現在沒有可用量，恢復後才加回額度。
+	// BlockedAccountCount 是计入压力值、但目前暂时无法使用（限流、过载、暂停调度、
+	// 7 天用满）的账号数；它们现在没有可用量，恢复后才加回额度。
 	BlockedAccountCount int        `json:"blocked_account_count"`
 	NextResetAt         *time.Time `json:"next_reset_at,omitempty"`
 	PeakThreshold       float64    `json:"peak_threshold"`
@@ -81,38 +81,38 @@ type Dynamic5hPublicPool struct {
 	FiveHourSampleCount int                      `json:"five_hour_sample_count"`
 	SevenDayUsedPercent *float64                 `json:"seven_day_used_percent,omitempty"`
 	SevenDaySampleCount int                      `json:"seven_day_sample_count"`
-	// UsableAccountCount 是計入號池總覽的帳號數（帳號本身可用；用滿等重置、限流、
-	// 過載、暫時不可用都算可用）。樣本數小於此值的差額為缺少可信窗口數據的帳號。
+	// UsableAccountCount 是计入号池总览的账号数（账号本身可用；用满等重置、限流、
+	// 过载、暂时不可用都算可用）。样本数小于此值的差额为缺少可信窗口数据的账号。
 	UsableAccountCount int `json:"usable_account_count"`
-	// FiveHourRecovery／SevenDayRecovery 依各帳號重置時間預測的可用量恢復進程。
+	// FiveHourRecovery／SevenDayRecovery 依各账号重置时间预测的可用量恢复进程。
 	FiveHourRecovery []Dynamic5hRecoveryStep `json:"five_hour_recovery,omitempty"`
 	SevenDayRecovery []Dynamic5hRecoveryStep `json:"seven_day_recovery,omitempty"`
-	// ResetCreditCount 是可用帳號剩餘的重置卡總數（已過期的不計；影子帳號與母帳號
-	// 共用卡片不重複計算）。ResetCreditAccountCount 是有重置卡資料的帳號數。
+	// ResetCreditCount 是可用账号剩余的重置卡总数（已过期的不计；影子账号与母账号
+	// 共用卡片不重复计算）。ResetCreditAccountCount 是有重置卡数据的账号数。
 	ResetCreditCount        int        `json:"reset_credit_count"`
 	ResetCreditAccountCount int        `json:"reset_credit_account_count"`
 	ResetCreditNextExpireAt *time.Time `json:"reset_credit_next_expire_at,omitempty"`
-	// ResetCredits 列出每張剩餘重置卡（依到期時間排序，不含帳號資訊）。
-	// 上游只回報張數、沒有逐張明細的卡片，ExpiresAt 為空並排在最後。
+	// ResetCredits 列出每张剩余重置卡（依到期时间排序，不含账号信息）。
+	// 上游只回报张数、没有逐张明细的卡片，ExpiresAt 为空并排在最后。
 	ResetCredits []Dynamic5hPublicResetCredit `json:"reset_credits,omitempty"`
 	Stale        bool                         `json:"stale"`
 	EvaluatedAt  time.Time                    `json:"evaluated_at"`
 	NextResetAt  *time.Time                   `json:"next_reset_at,omitempty"`
 }
 
-// Dynamic5hPublicResetCredit 是一張剩餘重置卡。
+// Dynamic5hPublicResetCredit 是一张剩余重置卡。
 type Dynamic5hPublicResetCredit struct {
 	ExpiresAt *time.Time `json:"expires_at,omitempty"`
 }
 
-// Dynamic5hRecoveryStep 是號池可用量在某個時間點因帳號窗口重置而回升後的狀態。
+// Dynamic5hRecoveryStep 是号池可用量在某个时间点因账号窗口重置而回升后的状态。
 type Dynamic5hRecoveryStep struct {
 	At time.Time `json:"at"`
-	// AvailablePercent 是此時間點之後的號池平均可用量（0–100）。
+	// AvailablePercent 是此时间点之后的号池平均可用量（0–100）。
 	AvailablePercent float64 `json:"available_percent"`
-	// GainedPercent 是此時間點相較前一步回升的平均可用量。
+	// GainedPercent 是此时间点相较前一步回升的平均可用量。
 	GainedPercent float64 `json:"gained_percent"`
-	// Accounts 是此時間點重置的帳號數。
+	// Accounts 是此时间点重置的账号数。
 	Accounts int `json:"accounts"`
 }
 
@@ -199,13 +199,13 @@ type Dynamic5hAdminOverview struct {
 type dynamic5hAccountWindow struct {
 	used    float64
 	resetAt time.Time
-	// blockedUntil 非零且晚於現在時，帳號目前無法使用（限流、過載、暫停調度或
-	// 7 天用滿），到此時間才恢復可用。
+	// blockedUntil 非零且晚于现在时，账号目前无法使用（限流、过载、暂停调度或
+	// 7 天用满），到此时间才恢复可用。
 	blockedUntil time.Time
 }
 
-// dynamic5hRestoreEvent 是某個帳號在 afterHours 小時後加回的可用量（以一個
-// 5 小時窗口為 1）。
+// dynamic5hRestoreEvent 是某个账号在 afterHours 小时后加回的可用量（以一个
+// 5 小时窗口为 1）。
 type dynamic5hRestoreEvent struct{ afterHours, restored float64 }
 
 // Dynamic5hPressureCache keeps cache technology and key layout outside the
@@ -475,10 +475,10 @@ func (s *Dynamic5hPressureService) Refresh(ctx context.Context) (Dynamic5hPressu
 	return status, nil
 }
 
-// calculateDynamic5hPressure 以未來 5 小時的預估需求除以這段時間真正用得到的
-// 容量。容量 = 現在可用的剩餘量 + 各帳號在預測期間內恢復的額度；帳號重置時加回
-// 的額度等於它目前已用掉的部分（被暫時封鎖的帳號則在解除時加回）。需求只依
-// 目前可用帳號的消耗速度估計。
+// calculateDynamic5hPressure 以未来 5 小时的预估需求除以这段时间真正用得到的
+// 容量。容量 = 现在可用的剩余量 + 各账号在预测期间内恢复的额度；账号重置时加回
+// 的额度等于它目前已用掉的部分（被暂时封锁的账号则在解除时加回）。需求只依
+// 目前可用账号的消耗速度估计。
 func calculateDynamic5hPressure(windows []dynamic5hAccountWindow, now time.Time) (pressure, remaining, burnPerHour, projected float64) {
 	horizon := dynamic5hWindow.Hours()
 	events := make([]dynamic5hRestoreEvent, 0, len(windows))
@@ -488,8 +488,8 @@ func calculateDynamic5hPressure(windows []dynamic5hAccountWindow, now time.Time)
 		if remainingHours <= 0 {
 			continue
 		}
-		// 被封鎖的帳號現在沒有在消耗：原本的流量已轉到其他帳號、反映在它們的
-		// 消耗速度裡。再把它過去的速度算進需求會重複計算，讓恢復前的壓力虛高。
+		// 被封锁的账号现在没有在消耗：原本的流量已转到其他账号、反映在它们的
+		// 消耗速度里。再把它过去的速度算进需求会重复计算，让恢复前的压力虚高。
 		if !w.blockedUntil.After(now) {
 			elapsed := math.Max(5.0/60.0, horizon-remainingHours)
 			burnPerHour += u / elapsed
@@ -508,9 +508,9 @@ func calculateDynamic5hPressure(windows []dynamic5hAccountWindow, now time.Time)
 	return projected / effectiveRemaining, remaining, burnPerHour, projected
 }
 
-// dynamic5hRestoreEventsFor 回傳帳號在未來加回可用量的時間點。可用帳號在窗口重置時
-// 加回已用量；被封鎖的帳號若在重置前解除，先在解除時加回未用部分、重置時再加回
-// 已用部分，否則在解除時直接得到完整的新窗口。
+// dynamic5hRestoreEventsFor 返回账号在未来加回可用量的时间点。可用账号在窗口重置时
+// 加回已用量；被封锁的账号若在重置前解除，先在解除时加回未用部分、重置时再加回
+// 已用部分，否则在解除时直接得到完整的新窗口。
 func dynamic5hRestoreEventsFor(w dynamic5hAccountWindow, now time.Time) []dynamic5hRestoreEvent {
 	u := math.Max(0, math.Min(1, w.used))
 	resetHours := w.resetAt.Sub(now).Hours()
@@ -534,9 +534,9 @@ func dynamic5hRestoreEventsFor(w dynamic5hAccountWindow, now time.Time) []dynami
 	return events
 }
 
-// dynamic5hUsefulRecovery 計算預測期間內真正用得到的恢復額度：在 t 小時後加回的
-// 額度只能供 t 之後的需求使用，所以所有在 t 之後加回的額度合計不能超過
-// burnPerHour × (horizon − t)。由最晚的恢復往前逐一套用這個上限即為最大可計入量。
+// dynamic5hUsefulRecovery 计算预测期间内真正用得到的恢复额度：在 t 小时后加回的
+// 额度只能供 t 之后的需求使用，所以所有在 t 之后加回的额度合计不能超过
+// burnPerHour × (horizon − t)。由最晚的恢复往前逐一套用这个上限即为最大可计入量。
 func dynamic5hUsefulRecovery(events []dynamic5hRestoreEvent, burnPerHour, horizonHours float64) float64 {
 	sorted := append([]dynamic5hRestoreEvent(nil), events...)
 	sort.Slice(sorted, func(i, j int) bool { return sorted[i].afterHours > sorted[j].afterHours })
@@ -570,9 +570,9 @@ func nextDynamic5hPressureState(previous Dynamic5hPressureState, pressure float6
 	return Dynamic5hPressureNormal
 }
 
-// dynamic5hPressureWindowForAccount 回傳計入壓力值的帳號窗口。除了目前可用的帳號，
-// 暫時無法使用（限流、過載、暫停調度、7 天用滿）的帳號也會計入：現在沒有可用量，
-// 但會在 blockedUntil 恢復。停用、未參與調度、授權到期等帳號不計入。
+// dynamic5hPressureWindowForAccount 返回计入压力值的账号窗口。除了目前可用的账号，
+// 暂时无法使用（限流、过载、暂停调度、7 天用满）的账号也会计入：现在没有可用量，
+// 但会在 blockedUntil 恢复。停用、未参与调度、授权到期等账号不计入。
 func dynamic5hPressureWindowForAccount(a *Account, now time.Time) (dynamic5hAccountWindow, bool) {
 	if a == nil || !a.Schedulable || !a.IsActive() {
 		return dynamic5hAccountWindow{}, false
@@ -596,7 +596,7 @@ func dynamic5hPressureWindowForAccount(a *Account, now time.Time) (dynamic5hAcco
 		reset := parseSchedulingResetAt(a.Extra["codex_7d_reset_at"])
 		switch {
 		case reset == nil:
-			// 沒有 7 天重置時間：預測期間內不會恢復。
+			// 没有 7 天重置时间：预测期间内不会恢复。
 			w.blockedUntil = now.Add(365 * 24 * time.Hour)
 		case reset.After(now) && reset.After(w.blockedUntil):
 			w.blockedUntil = *reset
@@ -670,8 +670,8 @@ func (s *Dynamic5hPressureService) PublicUserStatus(ctx context.Context, userID 
 		result.Pool.ResetCreditAccountCount = summary.resetCredits.accounts
 		result.Pool.ResetCreditNextExpireAt = summary.resetCredits.nextExpireAt
 		result.Pool.ResetCredits = summary.resetCredits.cards
-		// 一般使用者的號池總覽只顯示整體用量與恢復預測，不回傳個別帳號
-		// （名稱、狀態、窗口數據）；Accounts 保持空陣列以相容舊前端。
+		// 一般用户的号池总览只显示整体用量与恢复预测，不返回个别账号
+		// （名称、状态、窗口数据）；Accounts 保持空数组以兼容旧前端。
 	}
 	return result, nil
 }
@@ -696,7 +696,7 @@ type dynamic5hPublicResetCredits struct {
 	cards        []Dynamic5hPublicResetCredit
 }
 
-// dynamic5hPublicAccountResetCreditCards 回傳帳號未過期的每張重置卡。
+// dynamic5hPublicAccountResetCreditCards 返回账号未过期的每张重置卡。
 func dynamic5hPublicAccountResetCreditCards(a *Account, now time.Time) (cards []Dynamic5hPublicResetCredit, ok bool) {
 	if a == nil || a.Extra == nil {
 		return nil, false
@@ -740,10 +740,10 @@ type dynamic5hPublicWindowSample struct {
 	resetAt *time.Time
 }
 
-// dynamic5hPublicAccountUsable 判斷帳號本身是否可用（號池總覽的計入條件）。
-// 額度用滿等待重置、上游限流、過載或暫時不可調度都屬於「可用但暫時沒有餘量」，
-// 會以實際用量計入；只排除停用、未參與調度、授權到期、本地額度上限與非 OpenAI 帳號。
-// 此函式只用於顯示，不影響尖峰判斷使用的 dynamic5hPressureWindowForAccount。
+// dynamic5hPublicAccountUsable 判断账号本身是否可用（号池总览的计入条件）。
+// 额度用满等待重置、上游限流、过载或暂时不可调度都属于「可用但暂时没有余量」，
+// 会以实际用量计入；只排除停用、未参与调度、授权到期、本地额度上限与非 OpenAI 账号。
+// 此函数只用于显示，不影响尖峰判断使用的 dynamic5hPressureWindowForAccount。
 func dynamic5hPublicAccountUsable(a *Account, now time.Time) bool {
 	if a == nil || !a.Schedulable || !a.IsActive() {
 		return false
@@ -780,7 +780,7 @@ func dynamic5hPublicSevenDaySample(a *Account, now time.Time) (dynamic5hPublicWi
 	}
 	reset := parseSchedulingResetAt(a.Extra["codex_7d_reset_at"])
 	if reset != nil && !reset.After(now) {
-		// 已到重置時間：視為新的空閒窗口。
+		// 已到重置时间：视为新的空闲窗口。
 		return dynamic5hPublicWindowSample{used: 0}, true
 	}
 	sample := dynamic5hPublicWindowSample{used: clampPercent(used)}
@@ -816,8 +816,8 @@ func dynamic5hPublicPoolSummaryFor(accounts []Account, now time.Time) dynamic5hP
 			sevenDay = append(sevenDay, sevenDaySample)
 		}
 		if sample, ok := dynamic5hPublicFiveHourSample(account, now); ok {
-			// 7 天額度已用滿時，即使 5 小時窗口是空的也無法使用：5 小時視為用滿，
-			// 並在 7 天重置時才恢復（沒有重置時間則不列入恢復預測）。
+			// 7 天额度已用满时，即使 5 小时窗口是空的也无法使用：5 小时视为用满，
+			// 并在 7 天重置时才恢复（没有重置时间则不列入恢复预测）。
 			if hasSevenDay && sevenDaySample.used >= 100 {
 				sample.used = 100
 				sample.resetAt = sevenDaySample.resetAt
@@ -841,9 +841,9 @@ func dynamic5hPublicPoolSummaryFor(accounts []Account, now time.Time) dynamic5hP
 	return summary
 }
 
-// dynamic5hSummarizePublicWindow 計算平均用量，並依各帳號重置時間推算平均可用量的
-// 回升進程：某帳號重置時，其用量歸零，號池平均可用量增加 used/N。同一分鐘內的
-// 重置合併為一步；所有尚未恢復且有重置時間的帳號都會列出。
+// dynamic5hSummarizePublicWindow 计算平均用量，并依各账号重置时间推算平均可用量的
+// 回升进程：某账号重置时，其用量归零，号池平均可用量增加 used/N。同一分钟内的
+// 重置合并为一步；所有尚未恢复且有重置时间的账号都会列出。
 func dynamic5hSummarizePublicWindow(samples []dynamic5hPublicWindowSample) dynamic5hPublicWindowSummary {
 	out := dynamic5hPublicWindowSummary{count: len(samples)}
 	if len(samples) == 0 {

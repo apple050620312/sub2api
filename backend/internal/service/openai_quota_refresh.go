@@ -10,8 +10,8 @@ import (
 	"github.com/google/uuid"
 )
 
-// 每分鐘從上游額度 API（/wham/usage，只讀、不消耗額度）讀取所有啟用中的
-// OpenAI OAuth 帳號的 5h／7d 用量，讓用量顯示、排程與壓力值不必等到有請求才更新。
+// 每分钟从上游额度 API（/wham/usage，只读、不消耗额度）读取所有启用中的
+// OpenAI OAuth 账号的 5h／7d 用量，让用量显示、排程与压力值不必等到有请求才更新。
 const (
 	openAIQuotaRefreshInterval   = time.Minute
 	openAIQuotaRefreshBatchSize  = 100
@@ -136,8 +136,8 @@ func (s *OpenAIQuotaRefreshService) refreshAll(ctx context.Context) {
 			return
 		}
 		for _, account := range accounts {
-			// 倉庫的 active 篩選會排除限流中與暫停排程的帳號，正是最需要知道
-			// 額度何時恢復的帳號，因此在這裡只看帳號本身是否啟用。
+			// 仓库的 active 筛选会排除限流中与暂停排程的账号，正是最需要知道
+			// 额度何时恢复的账号，因此在这里只看账号本身是否启用。
 			if account.Status != StatusActive {
 				continue
 			}
@@ -169,7 +169,7 @@ func (s *OpenAIQuotaRefreshService) refreshAccount(ctx context.Context, account 
 	s.writer.persistOpenAICodexSnapshotAndRecover(ctx, account, updates, !account.IsShadow())
 }
 
-// 多實例時只由一個實例讀取；Redis 異常時照常讀取，避免額度停止更新。
+// 多实例时只由一个实例读取；Redis 异常时照常读取，避免额度停止更新。
 func (s *OpenAIQuotaRefreshService) acquireLeader(ctx context.Context) bool {
 	if s.leaderLock == nil {
 		return true

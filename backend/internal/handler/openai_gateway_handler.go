@@ -1326,7 +1326,7 @@ func (h *OpenAIGatewayHandler) Responses(c *gin.Context) {
 					}
 					h.gatewayService.RecordOpenAIAccountSwitch()
 					selectionRecovery.excludeAccount(failedAccountIDs, account.ID, failoverErr)
-					// 能力不符（video_read 工具、語音輸入）只換帳號，不占切換次數。
+					// 能力不符（video_read 工具、语音输入）只换账号，不占切换次数。
 					if failoverErr.Reason == service.OpenAIVideoReadToolUnsupportedReason ||
 						failoverErr.Reason == service.OpenAIAudioInputUnsupportedReason {
 						videoCompatSkipCount++
@@ -1797,7 +1797,7 @@ func (h *OpenAIGatewayHandler) Messages(c *gin.Context) {
 				zap.Error(openAICompatibleSelectionErrorForLog(err, requestPlatform)),
 				zap.Int("excluded_account_count", len(failedAccountIDs)),
 			)
-			// Messages 原本沒有整池恢復；只在啟用過載恢復預算時加入，預算 0 維持舊行為。
+			// Messages 原本没有整池恢复；只在启用过载恢复预算时加入，预算 0 维持旧行为。
 			if selectionRecovery.budget > 0 && selectionRecovery.next(c, failedAccountIDs, lastFailoverErr, reqLog) {
 				continue
 			}

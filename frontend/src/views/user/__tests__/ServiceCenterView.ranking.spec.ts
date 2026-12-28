@@ -20,14 +20,14 @@ describe('service center ranking tab', () => {
       global: { stubs: { AppLayout: { template: '<div><slot /></div>' } } }
     })
     await flushPromises()
-    expect(wrapper.text()).not.toContain('本週已用額度排行')
+    expect(wrapper.text()).not.toContain('本周已用额度排行')
     expect(getWeeklyUsageRanking).not.toHaveBeenCalled()
-    const tab = wrapper.findAll('[role="tab"]').find((item) => item.text() === '週額度排行')!
+    const tab = wrapper.findAll('[role="tab"]').find((item) => item.text() === '周额度排行')!
     await tab.trigger('click')
     await flushPromises()
     expect(tab.attributes('aria-selected')).toBe('true')
     expect(getWeeklyUsageRanking).toHaveBeenCalledWith(1)
-    expect(wrapper.text()).toContain('本週已用額度排行')
+    expect(wrapper.text()).toContain('本周已用额度排行')
     wrapper.unmount()
   })
 })

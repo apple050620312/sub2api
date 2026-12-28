@@ -48,7 +48,7 @@ func TestDynamic5hPublicPoolDoesNotExposePrivateAccountData(t *testing.T) {
 	for _, private := range []string{"private@example.com", "owner@example.com", "secret-token", "credentials", "extra", "pool_capacity", "audit_logs", "actor_email"} {
 		require.NotContains(t, string(encoded), private)
 	}
-	// 個別帳號不回傳給一般使用者：名稱、狀態都不出現在回應中。
+	// 个别账号不返回给一般用户：名称、状态都不出现在响应中。
 	require.Empty(t, status.Pool.Accounts)
 	for _, name := range []string{"公开账号", "第二账号", "不支持账号", "unsupported_platform"} {
 		require.NotContains(t, string(encoded), name)
@@ -95,9 +95,9 @@ func TestDynamic5hPublicPoolUsageUsesQuotaEligibleAccountsForFiveHourAverage(t *
 	)
 	require.NotNil(t, fiveHour)
 	require.NotNil(t, sevenDay)
-	// 號池總覽只排除帳號本身不可用（未參與調度）；限流中與 7d 用滿等重置的帳號
-	// 都算可用，以實際用量計入。
-	// exhausted 帳號 7 天已用滿：5 小時以用滿（100%）計算。
+	// 号池总览只排除账号本身不可用（未参与调度）；限流中与 7d 用满等重置的账号
+	// 都算可用，以实际用量计入。
+	// exhausted 账号 7 天已用满：5 小时以用满（100%）计算。
 	require.InDelta(t, (20.0+90.0+100.0)/3, *fiveHour, 1e-9)
 	require.InDelta(t, (30.0+30.0+100.0)/3, *sevenDay, 1e-9)
 	require.Equal(t, 3, fiveHourCount)
@@ -181,11 +181,11 @@ func TestDynamic5hPublicPoolSummaryRecoveryForecast(t *testing.T) {
 	disabled := account(100, 100, time.Hour, 24*time.Hour)
 	disabled.Status = StatusDisabled
 	accounts := []Account{
-		account(100, 100, 30*time.Minute, 2*24*time.Hour), // 用滿等重置：仍計入
+		account(100, 100, 30*time.Minute, 2*24*time.Hour), // 用满等重置：仍计入
 		account(60, 40, 2*time.Hour, 3*24*time.Hour),
-		account(0, 0, 4*time.Hour, 5*24*time.Hour), // 空閒：沒有回升事件
+		account(0, 0, 4*time.Hour, 5*24*time.Hour), // 空闲：没有回升事件
 		account(20, 10, 30*time.Minute, 2*24*time.Hour),
-		disabled, // 帳號不可用：不計入
+		disabled, // 账号不可用：不计入
 	}
 	summary := dynamic5hPublicPoolSummaryFor(accounts, now)
 	require.Equal(t, 4, summary.usable)
@@ -193,8 +193,8 @@ func TestDynamic5hPublicPoolSummaryRecoveryForecast(t *testing.T) {
 	require.InDelta(t, 45.0, *summary.fiveHour.used, 1e-9) // (100+60+0+20)/4
 
 	steps := summary.fiveHour.recovery
-	// 第一個帳號 7 天也用滿：它的 5 小時要等 7 天重置（2 天後）才恢復，不在 30 分鐘後。
-	require.Len(t, steps, 3, "空閒帳號不產生事件")
+	// 第一个账号 7 天也用满：它的 5 小时要等 7 天重置（2 天后）才恢复，不在 30 分钟后。
+	require.Len(t, steps, 3, "空闲账号不产生事件")
 	require.Equal(t, now.Add(30*time.Minute), steps[0].At)
 	require.Equal(t, 1, steps[0].Accounts)
 	require.InDelta(t, 5.0, steps[0].GainedPercent, 1e-9)     // 20/4
@@ -244,7 +244,7 @@ func TestDynamic5hPublicPoolSummaryListsEveryPendingRecovery(t *testing.T) {
 	require.Equal(t, 100.0, summary.fiveHour.recovery[9].AvailablePercent)
 }
 
-// dynamic5hPublicPoolUsage 是測試用的平均值摘要包裝。
+// dynamic5hPublicPoolUsage 是测试用的平均值摘要包装。
 func dynamic5hPublicPoolUsage(accounts []Account, now time.Time) (fiveHour *float64, fiveHourCount int, sevenDay *float64, sevenDayCount int) {
 	summary := dynamic5hPublicPoolSummaryFor(accounts, now)
 	return summary.fiveHour.used, summary.fiveHour.count, summary.sevenDay.used, summary.sevenDay.count
@@ -260,7 +260,7 @@ func TestDynamic5hPublicPoolSummaryResetCredits(t *testing.T) {
 		"available_count": 3,
 		"credits": []any{
 			map[string]any{"expires_at": now.Add(48 * time.Hour).Format(time.RFC3339)},
-			map[string]any{"expires_at": now.Add(-time.Hour).Format(time.RFC3339)}, // 已過期：不計
+			map[string]any{"expires_at": now.Add(-time.Hour).Format(time.RFC3339)}, // 已过期：不计
 			map[string]any{"expires_at": now.Add(24 * time.Hour).Format(time.RFC3339)},
 		},
 	}})
@@ -272,13 +272,13 @@ func TestDynamic5hPublicPoolSummaryResetCredits(t *testing.T) {
 	shadow.ParentAccountID = &parentID
 
 	summary := dynamic5hPublicPoolSummaryFor([]Account{withDetails, countOnly, noSnapshot, disabled, shadow}, now)
-	require.Equal(t, 4, summary.resetCredits.count, "2 張未過期 + 2 張；停用與影子帳號不計")
+	require.Equal(t, 4, summary.resetCredits.count, "2 张未过期 + 2 张；停用与影子账号不计")
 	require.Equal(t, 2, summary.resetCredits.accounts)
 	require.NotNil(t, summary.resetCredits.nextExpireAt)
 	require.Equal(t, now.Add(24*time.Hour), *summary.resetCredits.nextExpireAt)
 }
 
-// 7 天用滿的帳號即使 5 小時是空的也不能用：5 小時以用滿計算，並在 7 天重置時才恢復。
+// 7 天用满的账号即使 5 小时是空的也不能用：5 小时以用满计算，并在 7 天重置时才恢复。
 func TestDynamic5hPublicPoolSummarySevenDayExhaustedBlocksFiveHour(t *testing.T) {
 	now := time.Date(2026, 12, 11, 8, 0, 0, 0, time.UTC)
 	account := func(used5h, used7d float64, reset5h, reset7d time.Duration) Account {
@@ -293,17 +293,17 @@ func TestDynamic5hPublicPoolSummarySevenDayExhaustedBlocksFiveHour(t *testing.T)
 		}
 	}
 	summary := dynamic5hPublicPoolSummaryFor([]Account{
-		account(0, 100, 3*time.Hour, 2*24*time.Hour), // 5 小時空、7 天滿：不能用
+		account(0, 100, 3*time.Hour, 2*24*time.Hour), // 5 小时空、7 天满：不能用
 		account(20, 50, time.Hour, 3*24*time.Hour),
 	}, now)
 	require.InDelta(t, 60.0, *summary.fiveHour.used, 1e-9, "(100+20)/2")
 	steps := summary.fiveHour.recovery
 	require.Len(t, steps, 2)
-	require.Equal(t, now.Add(time.Hour), steps[0].At, "一般帳號在 5 小時重置時恢復")
-	require.Equal(t, now.Add(2*24*time.Hour), steps[1].At, "7 天用滿的帳號要等 7 天重置才恢復 5 小時可用量")
+	require.Equal(t, now.Add(time.Hour), steps[0].At, "一般账号在 5 小时重置时恢复")
+	require.Equal(t, now.Add(2*24*time.Hour), steps[1].At, "7 天用满的账号要等 7 天重置才恢复 5 小时可用量")
 	require.InDelta(t, 100.0, steps[1].AvailablePercent, 1e-9)
 
-	// 7 天已到重置時間：恢復正常，5 小時照實際用量計算。
+	// 7 天已到重置时间：恢复正常，5 小时照实际用量计算。
 	recovered := dynamic5hPublicPoolSummaryFor([]Account{account(0, 100, 3*time.Hour, -time.Minute)}, now)
 	require.InDelta(t, 0.0, *recovered.fiveHour.used, 1e-9)
 }
@@ -319,16 +319,16 @@ func TestDynamic5hPublicPoolSummaryResetCreditCardList(t *testing.T) {
 			map[string]any{"expires_at": now.Add(15 * 24 * time.Hour).Format(time.RFC3339)},
 			map[string]any{"expires_at": now.Add(20 * time.Hour).Format(time.RFC3339)},
 		}}),
-		acc(map[string]any{"available_count": 1}), // 只有張數、無明細
+		acc(map[string]any{"available_count": 1}), // 只有张数、无明细
 		acc(map[string]any{"available_count": 1, "credits": []any{
-			map[string]any{"expires_at": now.Add(-time.Hour).Format(time.RFC3339)}, // 過期
+			map[string]any{"expires_at": now.Add(-time.Hour).Format(time.RFC3339)}, // 过期
 		}}),
 	}, now)
 	cards := summary.resetCredits.cards
 	require.Len(t, cards, 3)
-	require.Equal(t, now.Add(20*time.Hour), *cards[0].ExpiresAt, "依到期時間排序")
+	require.Equal(t, now.Add(20*time.Hour), *cards[0].ExpiresAt, "依到期时间排序")
 	require.Equal(t, now.Add(15*24*time.Hour), *cards[1].ExpiresAt)
-	require.Nil(t, cards[2].ExpiresAt, "沒有明細的卡排最後")
+	require.Nil(t, cards[2].ExpiresAt, "没有明细的卡排最后")
 	require.Equal(t, 3, summary.resetCredits.count)
 	require.Equal(t, 3, summary.resetCredits.accounts)
 }

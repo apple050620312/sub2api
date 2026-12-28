@@ -63,8 +63,8 @@ const (
 	// openAIPoolRecoveryBaseDelay 恢复轮的基础等待，按轮次线性递增；上游给出
 	// retry-after 时优先使用，两者都受 maxRequestScopedRetryDelay 封顶。
 	openAIPoolRecoveryBaseDelay = 2 * time.Second
-	// maxOpenAIPoolRecoveryDelay 啟用總等待預算時單輪最長等待；上游 Retry-After
-	// 更長時也只等到此值即換回帳號池重試，並受剩餘預算限制。
+	// maxOpenAIPoolRecoveryDelay 启用总等待预算时单轮最长等待；上游 Retry-After
+	// 更长时也只等到此值即换回账号池重试，并受剩余预算限制。
 	maxOpenAIPoolRecoveryDelay = 15 * time.Second
 )
 
@@ -111,7 +111,7 @@ func (r *openAISelectionRecovery) clock() time.Time {
 	return time.Now()
 }
 
-// eligible 依是否啟用預算選擇判斷規則。
+// eligible 依是否启用预算选择判断规则。
 func (r *openAISelectionRecovery) eligible(failoverErr *service.UpstreamFailoverError) bool {
 	if r != nil && r.budget > 0 {
 		return openAIOverloadRecoveryEligible(failoverErr)
@@ -214,10 +214,10 @@ func (w *openAIOverloadReplayWriter) WriteString(data string) (int, error) {
 
 func (w *openAIOverloadReplayWriter) Unwrap() http.ResponseWriter { return w.ResponseWriter }
 
-// extendSwitches 在換號次數用完、但最後一次失敗屬於可恢復的上游過載或瞬時 5xx 時，
-// 只要仍在總等待預算內就允許繼續換到尚未嘗試的帳號，避免帳號池較大時
-// 連續幾個帳號過載就把錯誤回給使用者。已失敗帳號仍留在排除集合，
-// 帳號池用完後由 next 依預算等待並整池重試。
+// extendSwitches 在换号次数用完、但最后一次失败属于可恢复的上游过载或瞬时 5xx 时，
+// 只要仍在总等待预算内就允许继续换到尚未尝试的账号，避免账号池较大时
+// 连续几个账号过载就把错误回给用户。已失败账号仍留在排除集合，
+// 账号池用完后由 next 依预算等待并整池重试。
 func (r *openAISelectionRecovery) extendSwitches(c *gin.Context, lastFailoverErr *service.UpstreamFailoverError, reqLog *zap.Logger) bool {
 	if r == nil || !r.usesDeadline(lastFailoverErr) || c == nil || c.Request == nil || c.Request.Context().Err() != nil {
 		return false
@@ -291,7 +291,7 @@ func (r *openAISelectionRecovery) next(c *gin.Context, failedAccountIDs map[int6
 
 // openAIPoolRecoveryEligible 判断最后一次 failover 错误是否值得在耗尽可选账号后回到
 // 已失败账号重试：仅限 Retry-After 未超出等待上限的请求级降载，或上游 5xx 类瞬时故障。
-// 這是未啟用過載恢復預算（預算 0）時的舊判斷。
+// 这是未启用过载恢复预算（预算 0）时的旧判断。
 func openAIPoolRecoveryEligible(failoverErr *service.UpstreamFailoverError) bool {
 	if failoverErr == nil || failoverErr.IsCredentialFailure() || !failoverErr.ShouldRetryNextAccount() {
 		return false
@@ -302,9 +302,9 @@ func openAIPoolRecoveryEligible(failoverErr *service.UpstreamFailoverError) bool
 	return openAITransientUpstreamStatus(failoverErr.StatusCode)
 }
 
-// openAIOverloadRecoveryEligible 是啟用過載恢復預算時的判斷：上游 Retry-After 較長
-// 的請求級降載同樣恢復（等待受單輪上限與剩餘預算約束），不因 Retry-After 長就
-// 直接把 503 回給使用者。憑證失效、429 限額與 4xx 仍不恢復。
+// openAIOverloadRecoveryEligible 是启用过载恢复预算时的判断：上游 Retry-After 较长
+// 的请求级降载同样恢复（等待受单轮上限与剩余预算约束），不因 Retry-After 长就
+// 直接把 503 回给用户。凭证失效、429 限额与 4xx 仍不恢复。
 func openAIOverloadRecoveryEligible(failoverErr *service.UpstreamFailoverError) bool {
 	if failoverErr == nil || failoverErr.IsCredentialFailure() || !failoverErr.ShouldRetryNextAccount() {
 		return false

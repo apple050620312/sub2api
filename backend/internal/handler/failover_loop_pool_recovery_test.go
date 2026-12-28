@@ -100,7 +100,7 @@ func TestOpenAIPoolRecoveryDelay(t *testing.T) {
 	require.Equal(t, maxRequestScopedRetryDelay, openAIPoolRecoveryDelay(nil, 10))
 }
 
-// ---------- 過載恢復總等待預算 ----------
+// ---------- 过载恢复总等待预算 ----------
 
 type fakeRecoveryClock struct{ t time.Time }
 
@@ -117,9 +117,9 @@ func TestOpenAIOverloadRecoveryEligible_LongRetryAfterStillRecovered(t *testing.
 	longShed := &service.UpstreamFailoverError{
 		StatusCode: http.StatusServiceUnavailable, RequestScopedTransient: true, UpstreamRetryAfter: 30 * time.Second,
 	}
-	// 啟用預算：Retry-After 很長的請求級降載不再直接回 503，交給預算控制等待。
+	// 启用预算：Retry-After 很长的请求级降载不再直接回 503，交给预算控制等待。
 	require.True(t, openAIOverloadRecoveryEligible(longShed))
-	// 預算 0：維持舊判斷。
+	// 预算 0：维持旧判断。
 	require.False(t, openAIPoolRecoveryEligible(longShed))
 }
 
@@ -192,7 +192,7 @@ func TestOpenAISelectionRecovery_StopsWhenBudgetExhausted(t *testing.T) {
 	require.True(t, r.next(c, failed, lastErr, nil))
 	clock.t = clock.t.Add(11 * time.Second)
 	r.excludeAccount(failed, 1, lastErr)
-	require.False(t, r.next(c, failed, lastErr, nil), "預算用完才把錯誤交給使用者")
+	require.False(t, r.next(c, failed, lastErr, nil), "预算用完才把错误交给用户")
 	require.Len(t, failed, 1)
 }
 
@@ -217,7 +217,7 @@ func TestOpenAISelectionRecovery_ExtendSwitchesWithinBudget(t *testing.T) {
 	overload := &service.UpstreamFailoverError{StatusCode: http.StatusServiceUnavailable, RequestScopedTransient: true}
 
 	legacy := openAISelectionRecovery{}
-	require.False(t, legacy.extendSwitches(c, overload, nil), "預算為 0 時維持舊行為")
+	require.False(t, legacy.extendSwitches(c, overload, nil), "预算为 0 时维持旧行为")
 
 	r, clock := newBudgetRecovery(30 * time.Second)
 	require.True(t, r.extendSwitches(c, overload, nil))

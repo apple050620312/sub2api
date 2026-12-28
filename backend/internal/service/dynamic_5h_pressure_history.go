@@ -10,12 +10,12 @@ import (
 )
 
 const (
-	// dynamic5hPressureHistoryInterval 是背景紀錄壓力值的間隔；同一分鐘只保留一筆。
+	// dynamic5hPressureHistoryInterval 是背景记录压力值的间隔；同一分钟只保留一笔。
 	dynamic5hPressureHistoryInterval = time.Minute
-	// dynamic5hPressureHistoryRetention 是壓力歷史的保留期間，更早的資料會被清除。
+	// dynamic5hPressureHistoryRetention 是压力历史的保留期间，更早的数据会被清除。
 	dynamic5hPressureHistoryRetention  = 30 * 24 * time.Hour
 	dynamic5hPressureHistoryPruneEvery = time.Hour
-	// dynamic5hPressureHistoryMaxPoints 是一次查詢回傳的最多資料點數。
+	// dynamic5hPressureHistoryMaxPoints 是一次查询返回的最多数据点数。
 	dynamic5hPressureHistoryMaxPoints = 300
 )
 
@@ -26,7 +26,7 @@ var dynamic5hPressureHistoryBuckets = []time.Duration{
 
 var ErrDynamic5hPressureHistoryUnavailable = errors.New("dynamic 5h pressure history unavailable")
 
-// Dynamic5hPressureSample 是某一分鐘的號池壓力紀錄。
+// Dynamic5hPressureSample 是某一分钟的号池压力记录。
 type Dynamic5hPressureSample struct {
 	SampledAt           time.Time
 	Pressure            float64
@@ -36,15 +36,15 @@ type Dynamic5hPressureSample struct {
 	BlockedAccountCount int
 	PeakThreshold       float64
 	NormalThreshold     float64
-	// FiveHourUsedPercent／SevenDayUsedPercent 是號池總覽的平均用量（0–100），
-	// 沒有帳號窗口資料時為 nil。
+	// FiveHourUsedPercent／SevenDayUsedPercent 是号池总览的平均用量（0–100），
+	// 没有账号窗口数据时为 nil。
 	FiveHourUsedPercent *float64
 	SevenDayUsedPercent *float64
 }
 
-// Dynamic5hPressureHistoryPoint 是一個時間區間內的彙總：Pressure／RawPressure 為平均值，
-// MaxPressure 為區間內最高的平滑壓力值，Peak 表示區間內曾處於尖峰。
-// FiveHourUsedPercent／SevenDayUsedPercent 為號池平均用量的區間平均，沒有紀錄時為 null。
+// Dynamic5hPressureHistoryPoint 是一个时间区间内的汇总：Pressure／RawPressure 为平均值，
+// MaxPressure 为区间内最高的平滑压力值，Peak 表示区间内曾处于尖峰。
+// FiveHourUsedPercent／SevenDayUsedPercent 为号池平均用量的区间平均，没有记录时为 null。
 type Dynamic5hPressureHistoryPoint struct {
 	At                  time.Time `json:"at"`
 	Pressure            float64   `json:"pressure"`
@@ -77,7 +77,7 @@ type dynamic5hHistoryRecorder struct {
 	wg     sync.WaitGroup
 }
 
-// dynamic5hPressureHistoryBucket 選擇讓資料點不超過上限的最小彙總間隔。
+// dynamic5hPressureHistoryBucket 选择让数据点不超过上限的最小汇总间隔。
 func dynamic5hPressureHistoryBucket(span time.Duration) time.Duration {
 	for _, bucket := range dynamic5hPressureHistoryBuckets {
 		if span/bucket <= dynamic5hPressureHistoryMaxPoints {
@@ -87,7 +87,7 @@ func dynamic5hPressureHistoryBucket(span time.Duration) time.Duration {
 	return dynamic5hPressureHistoryBuckets[len(dynamic5hPressureHistoryBuckets)-1]
 }
 
-// RecordPressureSample 重新計算壓力值並寫入本分鐘的紀錄；沒有可用帳號資料時不紀錄。
+// RecordPressureSample 重新计算压力值并写入本分钟的记录；没有可用账号数据时不记录。
 func (s *Dynamic5hPressureService) RecordPressureSample(ctx context.Context) error {
 	if s == nil || s.historyRepo == nil {
 		return nil
@@ -110,7 +110,7 @@ func (s *Dynamic5hPressureService) RecordPressureSample(ctx context.Context) err
 		NormalThreshold:     status.NormalThreshold,
 	}
 	if s.accountRepo != nil {
-		// 與號池總覽相同的平均用量，讓歷史圖表和總覽的數字一致。
+		// 与号池总览相同的平均用量，让历史图表和总览的数字一致。
 		accounts, err := s.accountRepo.ListAllWithFilters(ctx, "", "", "", "", 0, "")
 		if err != nil {
 			return err
@@ -129,8 +129,8 @@ func (s *Dynamic5hPressureService) prunePressureHistory(ctx context.Context) err
 	return err
 }
 
-// PressureHistory 回傳 [start, end) 期間的壓力歷史。結束時間不超過現在，開始時間不早於
-// 保留期間，並依長度自動選擇彙總間隔。
+// PressureHistory 返回 [start, end) 期间的压力历史。结束时间不超过现在，开始时间不早于
+// 保留期间，并依长度自动选择汇总间隔。
 func (s *Dynamic5hPressureService) PressureHistory(ctx context.Context, start, end time.Time) (Dynamic5hPressureHistory, error) {
 	if s == nil || s.historyRepo == nil {
 		return Dynamic5hPressureHistory{}, ErrDynamic5hPressureHistoryUnavailable
@@ -162,8 +162,8 @@ func (s *Dynamic5hPressureService) PressureHistory(ctx context.Context, start, e
 	}, nil
 }
 
-// StartHistoryRecorder 啟動背景紀錄：每分鐘計算一次壓力值，不再只依賴使用者請求觸發；
-// 每小時清除超過保留期間的資料。
+// StartHistoryRecorder 启动背景记录：每分钟计算一次压力值，不再只依赖用户请求触发；
+// 每小时清除超过保留期间的数据。
 func (s *Dynamic5hPressureService) StartHistoryRecorder() {
 	if s == nil || s.historyRepo == nil || s.accountRepo == nil || !s.cfg.Enabled {
 		return

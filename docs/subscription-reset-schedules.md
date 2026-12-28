@@ -1,69 +1,69 @@
-# 預約重置所有訂閱額度
+# 预约重置所有订阅额度
 
-管理員可以預約一個時間，到時對**所有有效且未到期的訂閱**執行一次「重置配額」，效果與在訂閱列表逐筆按「重置配額」相同（含快取失效）。自動管理（`onboarding-managed:`）與手動購買的訂閱都會被重置。
+管理员可以预约一个时间，到时对**所有有效且未到期的订阅**执行一次「重置配额」，效果与在订阅列表逐笔按「重置配额」相同（含缓存失效）。自动管理（`onboarding-managed:`）与手动购买的订阅都会被重置。
 
 ## 操作方式
 
-1. 進入「服務管理（`/admin/service-center`）→ 訂閱管理」分頁，點「預約重置」。
-2. 選擇執行時間（依瀏覽器時區填寫，儲存為 UTC，精確到分鐘），勾選要重置的窗口：每日、每週、每月。
-3. 按「建立預約」。下方列表會顯示每筆預約的時間、窗口、狀態與重置筆數；待執行的預約可以取消。
+1. 进入「服务管理（`/admin/service-center`）→ 订阅管理」分页，点「预约重置」。
+2. 选择执行时间（依浏览器时区填写，保存为 UTC，精确到分钟），勾选要重置的窗口：每日、每周、每月。
+3. 按「建立预约」。下方列表会显示每笔预约的时间、窗口、状态与重置笔数；待执行的预约可以取消。
 
-## 執行規則
+## 执行规则
 
-- 背景程序每 30 秒檢查一次到期的待執行預約。
-- 透過條件式 `UPDATE ... WHERE status = 'pending'` 搶占，多個實例同時執行時每筆預約只會執行一次。
-- 伺服器停機期間錯過的預約，會在恢復後立即執行一次，`started_at` 記錄實際執行時間。
-- 執行超過 15 分鐘仍為 `running` 的預約會標記為 `failed`，**不會自動重跑**，避免把重置後新產生的用量再清一次。
-- 列表與重置之間被刪除的訂閱會略過；其他錯誤計入失敗筆數。全部失敗時狀態為 `failed`，部分失敗仍為 `completed` 並記錄錯誤。
-- 每次執行都會寫入一筆系統稽核紀錄，動作為 `system.subscription.reset_schedule.execute`。
-- 執行時間必須在未來一年以內。
+- 背景程序每 30 秒检查一次到期的待执行预约。
+- 通过条件式 `UPDATE ... WHERE status = 'pending'` 抢占，多个实例同时执行时每笔预约只会执行一次。
+- 服务器停机期间错过的预约，会在恢复后立即执行一次，`started_at` 记录实际执行时间。
+- 执行超过 15 分钟仍为 `running` 的预约会标记为 `failed`，**不会自动重跑**，避免把重置后新产生的用量再清一次。
+- 列表与重置之间被删除的订阅会略过；其他错误计入失败笔数。全部失败时状态为 `failed`，部分失败仍为 `completed` 并记录错误。
+- 每次执行都会写入一笔系统审计记录，动作为 `system.subscription.reset_schedule.execute`。
+- 执行时间必须在未来一年以内。
 
-## Codex 重置自動同步（Telegram）
+## Codex 重置自动同步（Telegram）
 
-服務管理（`/admin/service-center`）→ 訂閱管理分頁的「Codex 自動重置」按鈕會開啟獨立的「Codex 重置自動同步」對話框，設定讀取多個公開 Telegram 頻道。觸發後建立的預約出現在「預約重置」的預約紀錄中。**3 小時內至少有 N 個不同頻道**確認 Codex 直接用量重置時，系統自動建立一筆延遲執行的預約重置；延遲期間可以在下方列表取消。
+服务管理（`/admin/service-center`）→ 订阅管理分页的「Codex 自动重置」按钮会开启独立的「Codex 重置自动同步」对话框，设置读取多个公开 Telegram 频道。触发后建立的预约出现在「预约重置」的预约记录中。**3 小时内至少有 N 个不同频道**确认 Codex 直接用量重置时，系统自动建立一笔延迟执行的预约重置；延迟期间可以在下方列表取消。
 
-- 預設關閉。預設頻道：`willcodexreset`、`codex_resets`、`aisenteylab`、`codexresetalerts`，至少 2 個頻道確認、延遲 15 分鐘。頻道最多 8 個。
-- 每個頻道每 10 分鐘讀一次，各頻道錯開：4 個頻道時每 2.5 分鐘輪到下一個。
-- 讀取方式不需要登入或 Bot Token，User-Agent 為 `sub2api-codex-reset-watch/1.0`。有開公開預覽的頻道讀 `https://t.me/s/<頻道>`，一次取得最近 20 則，必要時往前翻最多 3 頁；關閉預覽的頻道（例如 `willcodexreset`）改讀 `https://t.me/<頻道>/<編號>?embed=1`，每次往後最多看 30 個編號，略過被刪除的貼文。
-- 判斷規則不使用模型，依各頻道的固定標題：
+- 默认关闭。默认频道：`willcodexreset`、`codex_resets`、`aisenteylab`、`codexresetalerts`，至少 2 个频道确认、延迟 15 分钟。频道最多 8 个。
+- 每个频道每 10 分钟读一次，各频道错开：4 个频道时每 2.5 分钟轮到下一个。
+- 读取方式不需要登录或 Bot Token，User-Agent 为 `sub2api-codex-reset-watch/1.0`。有开公开预览的频道读 `https://t.me/s/<频道>`，一次取得最近 20 则，必要时往前翻最多 3 页；关闭预览的频道（例如 `willcodexreset`）改读 `https://t.me/<频道>/<编号>?embed=1`，每次往后最多看 30 个编号，略过被删除的贴文。
+- 判断规则不使用模型，依各频道的固定标题：
   - 直接重置：`Direct usage reset confirmed`、`Codex reset confirmed`、`Codex 额度已重置`。
-  - 重置卡：標題或內文含 `banked`、`重置卡`。`codex_resets` 的重置卡標題也是「Codex reset confirmed」，所以會連內文一起判斷。
-  - 預告：標題含 `announced`、`upcoming`、`expected`、`probability`、`chance`、`possible`、`即将`、`预计`。
-  - 只有直接重置會計入確認；重置卡、預告與其他訊息記為「忽略」。
-- 同一頻道的多則確認只算一次；確認之間相差超過 3 小時不會合併計算。超過 12 小時的貼文記為「已過期」。
-- 觸發後，與該次觸發相差 3 小時內的其他確認記為「已合併」，不會重複預約。預約的 `source` 為最早那則確認的 `telegram:<頻道>:<編號>`，資料庫唯一索引保證不會重複建立；`created_by_email` 列出參與確認的所有頻道與編號。
-- 讀取失敗時保留該頻道的進度，下次輪到時重試，不影響其他頻道；錯誤訊息顯示在對話框中各頻道的狀態列。
-- 預設頻道從 2026-12-19 那次重置的貼文之後開始讀，不會重放歷史；新增的頻道從頭讀，舊貼文因超過 12 小時只會記為「已過期」。
-- 設定存於 `settings` 的 `codex_reset_watch_config`，各頻道讀取進度、等待中的確認與最近 30 則判斷結果存於 `codex_reset_watch_state`。
+  - 重置卡：标题或内文含 `banked`、`重置卡`。`codex_resets` 的重置卡标题也是「Codex reset confirmed」，所以会连内文一起判断。
+  - 预告：标题含 `announced`、`upcoming`、`expected`、`probability`、`chance`、`possible`、`即将`、`预计`。
+  - 只有直接重置会计入确认；重置卡、预告与其他消息记为「忽略」。
+- 同一频道的多则确认只算一次；确认之间相差超过 3 小时不会合并计算。超过 12 小时的贴文记为「已过期」。
+- 触发后，与该次触发相差 3 小时内的其他确认记为「已合并」，不会重复预约。预约的 `source` 为最早那则确认的 `telegram:<频道>:<编号>`，数据库唯一索引保证不会重复建立；`created_by_email` 列出参与确认的所有频道与编号。
+- 读取失败时保留该频道的进度，下次轮到时重试，不影响其他频道；错误消息显示在对话框中各频道的状态列。
+- 默认频道从 2026-12-19 那次重置的贴文之后开始读，不会重放历史；新增的频道从头读，旧贴文因超过 12 小时只会记为「已过期」。
+- 设置存于 `settings` 的 `codex_reset_watch_config`，各频道读取进度、等待中的确认与最近 30 则判断结果存于 `codex_reset_watch_state`。
 
-## Telegram 訊息翻譯與 Discord 轉發
+## Telegram 消息翻译与 Discord 转发
 
-在「服務管理 → 訂閱管理」點選「Telegram 消息转发」，填入公開頻道與 Discord Webhook，再啟用並儲存。預設關閉，頻道清單預設為自動重置使用的四個頻道，最多可設定 8 個。設定與進度獨立於自動重置，即使自動重置關閉也能轉發。
+在「服务管理 → 订阅管理」点选「Telegram 消息转发」，填入公开频道与 Discord Webhook，再启用并保存。默认关闭，频道清单默认为自动重置使用的四个频道，最多可设置 8 个。设置与进度独立于自动重置，即使自动重置关闭也能转发。
 
-每個頻道約每分鐘檢查一次，只轉發啟用或加入頻道後發布的新貼文。貼文傳至 Google 翻譯並自動偵測來源語言，目標語言為繁體中文。翻譯服務連線失敗或被限流時，系統會標明翻譯不可用並轉發原文，避免漏掉通知。
+每个频道约每分钟检查一次，只转发启用或加入频道后发布的新贴文。贴文传至 Google 翻译并自动侦测来源语言，目标语言为繁体中文。翻译服务连线失败或被限流时，系统会标明翻译不可用并转发原文，避免漏掉通知。
 
-Webhook 僅接受 Discord 官方 HTTPS Webhook 網址，儲存後介面不會再次顯示網址。訊息附原始 Telegram 連結，不允許觸發 Discord mention。純媒體貼文會傳送原文連結。長文字會分段，轉發失敗時保留進度，下次檢查重試；已成功傳送的分段會記錄進度。若 Discord 接收成功後連線中斷或進度儲存失敗，重試仍可能重複發送該分段。
+Webhook 仅接受 Discord 官方 HTTPS Webhook 网址，保存后界面不会再次显示网址。消息附原始 Telegram 链接，不允许触发 Discord mention。纯媒体贴文会传送原文链接。长文字会分段，转发失败时保留进度，下次检查重试；已成功传送的分段会记录进度。若 Discord 接收成功后连线中断或进度保存失败，重试仍可能重复发送该分段。
 
-讀取依賴 Telegram 公開網頁，支援可公開讀取的頻道或貼文，不支援需要登入的私人頻道。關閉公開預覽的頻道須逐個讀取貼文；新加入且沒有已知進度的頻道會先掃描歷史編號，需較長時間追上最新訊息。每次逐篇掃描 30 個編號，若連續 30 個編號都無法讀取，無法判斷更後面的貼文。重新啟用、變更頻道或首次啟用只轉發新的貼文，已等待重試的訊息除外。
+读取依赖 Telegram 公开网页，支持可公开读取的频道或贴文，不支持需要登录的私人频道。关闭公开预览的频道须逐个读取贴文；新加入且没有已知进度的频道会先扫描历史编号，需较长时间追上最新消息。每次逐篇扫描 30 个编号，若连续 30 个编号都无法读取，无法判断更后面的贴文。重新启用、变更频道或首次启用只转发新的贴文，已等待重试的消息除外。
 
-設定存於 `settings.telegram_discord_forward_config`，進度與待發送分段存於 `settings.telegram_discord_forward_state`。Webhook 是密鑰，設定讀取 API 只回傳 `has_webhook`。服務透過 Redis 鎖與資料庫後備鎖協調多個程序。部署新映像不需額外資料表，退回舊版時會停止轉發並保留設定與進度。
+设置存于 `settings.telegram_discord_forward_config`，进度与待发送分段存于 `settings.telegram_discord_forward_state`。Webhook 是密钥，设置读取 API 只返回 `has_webhook`。服务通过 Redis 锁与数据库后备锁协调多个程序。部署新映像不需额外数据表，退回旧版时会停止转发并保留设置与进度。
 
 ## API
 
-| 方法 | 路徑 | 說明 |
+| 方法 | 路径 | 说明 |
 |------|------|------|
-| GET | `/api/v1/admin/subscriptions/reset-schedules` | 列出最近 50 筆，待執行的排在最前 |
-| POST | `/api/v1/admin/subscriptions/reset-schedules` | 建立預約，body：`{"run_at":"2027-01-01T00:00:00Z","daily":true,"weekly":false,"monthly":true}` |
-| POST | `/api/v1/admin/subscriptions/reset-schedules/:id/cancel` | 取消待執行的預約；非待執行回傳 409，不存在回傳 404 |
-| GET | `/api/v1/admin/subscriptions/reset-watch` | 取得自動同步設定（`config`）與讀取狀態（`state`） |
-| PUT | `/api/v1/admin/subscriptions/reset-watch` | 更新設定，body：`{"enabled":true,"channels":["willcodexreset","codex_resets","aisenteylab","codexresetalerts"],"min_confirmations":2,"delay_minutes":15,"reset_daily":true,"reset_weekly":true,"reset_monthly":true}` |
-| GET | `/api/v1/admin/subscriptions/telegram-discord-forward` | 取得轉發設定與頻道狀態，不回傳 Webhook 網址 |
-| PUT | `/api/v1/admin/subscriptions/telegram-discord-forward` | 更新 `enabled`、`channels`、`webhook_url`、`clear_webhook`；空網址保留既有值 |
+| GET | `/api/v1/admin/subscriptions/reset-schedules` | 列出最近 50 笔，待执行的排在最前 |
+| POST | `/api/v1/admin/subscriptions/reset-schedules` | 建立预约，body：`{"run_at":"2027-01-01T00:00:00Z","daily":true,"weekly":false,"monthly":true}` |
+| POST | `/api/v1/admin/subscriptions/reset-schedules/:id/cancel` | 取消待执行的预约；非待执行返回 409，不存在返回 404 |
+| GET | `/api/v1/admin/subscriptions/reset-watch` | 取得自动同步设置（`config`）与读取状态（`state`） |
+| PUT | `/api/v1/admin/subscriptions/reset-watch` | 更新设置，body：`{"enabled":true,"channels":["willcodexreset","codex_resets","aisenteylab","codexresetalerts"],"min_confirmations":2,"delay_minutes":15,"reset_daily":true,"reset_weekly":true,"reset_monthly":true}` |
+| GET | `/api/v1/admin/subscriptions/telegram-discord-forward` | 取得转发设置与频道状态，不返回 Webhook 网址 |
+| PUT | `/api/v1/admin/subscriptions/telegram-discord-forward` | 更新 `enabled`、`channels`、`webhook_url`、`clear_webhook`；空网址保留既有值 |
 
-回傳欄位：`id`、`run_at`、`reset_daily`、`reset_weekly`、`reset_monthly`、`status`（`pending`／`running`／`completed`／`failed`／`canceled`）、`affected_count`、`failed_count`、`error_message`、`created_by`、`created_by_email`、`source`（自動建立時才有值）、`created_at`、`started_at`、`finished_at`。
+返回栏位：`id`、`run_at`、`reset_daily`、`reset_weekly`、`reset_monthly`、`status`（`pending`／`running`／`completed`／`failed`／`canceled`）、`affected_count`、`failed_count`、`error_message`、`created_by`、`created_by_email`、`source`（自动建立时才有值）、`created_at`、`started_at`、`finished_at`。
 
-## 資料表與部署
+## 数据表与部署
 
-- 遷移 `backend/migrations/253_subscription_reset_schedules.sql` 新增 `subscription_reset_schedules` 資料表，不修改其他資料表。部署新映像時隨既有遷移流程自動套用，不需要額外設定。
-- 遷移 `backend/migrations/254_subscription_reset_schedule_source.sql` 新增 `source` 欄位與部分唯一索引。回復：`DROP INDEX IF EXISTS subscription_reset_schedules_source_uniq; ALTER TABLE subscription_reset_schedules DROP COLUMN IF EXISTS source;`
-- 回復策略：退回舊版映像即可；如需移除資料表，執行 `DROP TABLE IF EXISTS subscription_reset_schedules;`，訂閱與用量資料不受影響。已執行的重置無法回復，請在建立預約前確認時間與窗口。
+- 迁移 `backend/migrations/253_subscription_reset_schedules.sql` 新增 `subscription_reset_schedules` 数据表，不修改其他数据表。部署新映像时随既有迁移流程自动套用，不需要额外设置。
+- 迁移 `backend/migrations/254_subscription_reset_schedule_source.sql` 新增 `source` 栏位与部分唯一索引。回复：`DROP INDEX IF EXISTS subscription_reset_schedules_source_uniq; ALTER TABLE subscription_reset_schedules DROP COLUMN IF EXISTS source;`
+- 回复策略：退回旧版映像即可；如需移除数据表，执行 `DROP TABLE IF EXISTS subscription_reset_schedules;`，订阅与用量数据不受影响。已执行的重置无法回复，请在建立预约前确认时间与窗口。

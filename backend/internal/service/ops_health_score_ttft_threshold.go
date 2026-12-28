@@ -6,10 +6,10 @@ import (
 	"time"
 )
 
-// computeDashboardHealthScoreWithTTFTMax 與 computeDashboardHealthScore 相同，但 TTFT 分數
-// 依管理員設定的 TTFT P99 門檻計算：P99 不超過門檻一半為 100 分，達到門檻為 0 分，
-// 中間線性遞減。推理模型的首 Token 本來就需要數秒到數十秒，原本固定的 1 秒／3 秒
-// 曲線會讓 TTFT 永遠 0 分。門檻未設定（<= 0）時維持原本的計分方式。
+// computeDashboardHealthScoreWithTTFTMax 与 computeDashboardHealthScore 相同，但 TTFT 分数
+// 依管理员设置的 TTFT P99 门槛计算：P99 不超过门槛一半为 100 分，达到门槛为 0 分，
+// 中间线性递减。推理模型的首 Token 本来就需要数秒到数十秒，原本固定的 1 秒／3 秒
+// 曲线会让 TTFT 永远 0 分。门槛未设置（<= 0）时维持原本的计分方式。
 func computeDashboardHealthScoreWithTTFTMax(now time.Time, overview *OpsDashboardOverview, ttftMaxMs float64) int {
 	if ttftMaxMs <= 0 || overview == nil {
 		return computeDashboardHealthScore(now, overview)
@@ -25,7 +25,7 @@ func computeBusinessHealthWithTTFTMax(overview *OpsDashboardOverview, ttftMaxMs 
 	if ttftMaxMs <= 0 {
 		return computeBusinessHealth(overview)
 	}
-	// 錯誤率部分沿用原本的計算：不帶 TTFT 時 TTFT 那一半固定為 50。
+	// 错误率部分沿用原本的计算：不带 TTFT 时 TTFT 那一半固定为 50。
 	withoutTTFT := *overview
 	withoutTTFT.TTFT.P99 = nil
 	errorHalf := computeBusinessHealth(&withoutTTFT) - 50
@@ -44,7 +44,7 @@ func computeBusinessHealthWithTTFTMax(overview *OpsDashboardOverview, ttftMaxMs 
 	return errorHalf + ttftScore*0.5
 }
 
-// opsHealthScoreTTFTMax 回傳管理員設定的 TTFT P99 門檻（毫秒）；讀取失敗或未設定時回傳 0。
+// opsHealthScoreTTFTMax 返回管理员设置的 TTFT P99 门槛（毫秒）；读取失败或未设置时返回 0。
 func (s *OpsService) opsHealthScoreTTFTMax(ctx context.Context) float64 {
 	thresholds, err := s.GetMetricThresholds(ctx)
 	if err != nil || thresholds == nil || thresholds.TTFTp99MsMax == nil {

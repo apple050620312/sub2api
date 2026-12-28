@@ -47,7 +47,7 @@
 
           <section class="card">
             <div class="border-b border-gray-100 p-6 dark:border-dark-700"><h2 class="font-semibold">{{ t('admin.pressure5hPage.users') }}</h2><p class="mt-2 text-sm text-gray-500">五小时额度为有效订阅七天美元额度的 15%。非尖峰不额外限流。</p></div>
-            <!-- 手機版 DataTable 會改成帶框卡片，卡片外層沒有內距時要補上，避免和外框重疊。 -->
+            <!-- 手机版 DataTable 会改成带框卡片，卡片外层没有内距时要补上，避免和外框重叠。 -->
             <div class="p-4 md:p-0"><DataTable :columns="columns" :data="overview.users" row-key="user_id" :actions-count="2">
               <template #cell-email="{ row }"><p class="whitespace-nowrap font-medium">{{ row.email || '已删除用户' }}</p><span class="mt-1 inline-block text-xs text-gray-500">{{ t(`admin.pressure5hPage.${row.active ? 'active' : 'inactive'}`) }}</span></template>
               <template #cell-usage="{ row }"><div class="w-64 max-w-full"><div role="progressbar" :aria-label="t('admin.pressure5hPage.usage')" aria-valuemin="0" aria-valuemax="100" :aria-valuenow="Math.min(Math.max(row.usage_percent, 0), 100)" :aria-valuetext="`${row.usage_percent.toFixed(1)}%`"><UsageProgressBar label="5h" :utilization="row.usage_percent" color="emerald" label-width="auto" size="large" /></div><p class="mt-2 text-sm text-gray-500">{{ money(row.usage_usd) }} / {{ money(row.limit_usd) }}</p></div></template>

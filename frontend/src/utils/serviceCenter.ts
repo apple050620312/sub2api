@@ -17,7 +17,7 @@ export function serviceAccountPlanLabel(plan: string): string {
   }
 }
 
-// 服務中心帳號的運行狀態：列表與詳情共用同一組中文標籤，避免直接顯示後端狀態碼。
+// 服务中心账号的运行状态：列表与详情共用同一组中文标签，避免直接显示后端状态码。
 export function serviceAccountStatusLabel(account: { status: string; paused?: boolean }): string {
   if (account.paused) return '已暂停'
   if (account.status === 'active') return '正常'

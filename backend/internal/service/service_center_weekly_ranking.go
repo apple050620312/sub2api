@@ -9,12 +9,12 @@ import (
 )
 
 const (
-	// WeeklyUsageRankingPageSize 是週用量排行每頁的筆數。
+	// WeeklyUsageRankingPageSize 是周用量排行每页的笔数。
 	WeeklyUsageRankingPageSize = 50
 	weeklyUsageRankingScanSize = 200
 )
 
-// WeeklyUsageRankingItem 只包含其他使用者可以看到的資訊：使用者名稱、分組與本週已用額度。
+// WeeklyUsageRankingItem 只包含其他用户可以看到的信息：用户名称、分组与本周已用额度。
 type WeeklyUsageRankingItem struct {
 	Rank           int      `json:"rank"`
 	Username       string   `json:"username"`
@@ -30,8 +30,8 @@ type WeeklyUsageRankingResponse struct {
 	UpdatedAt time.Time                `json:"updated_at"`
 }
 
-// WeeklyUsageRanking 依管理員訂閱管理看到的資料排行：有效訂閱的本週已用額度，
-// 已過期的週期與訂閱管理一樣顯示為 0。
+// WeeklyUsageRanking 依管理员订阅管理看到的数据排行：有效订阅的本周已用额度，
+// 已过期的周期与订阅管理一样显示为 0。
 func (s *ServiceCenterService) WeeklyUsageRanking(ctx context.Context, page int) (*WeeklyUsageRankingResponse, error) {
 	if page < 1 || page > 1_000_000 {
 		return nil, fmt.Errorf("invalid ranking page")
@@ -60,7 +60,7 @@ func (s *ServiceCenterService) WeeklyUsageRanking(ctx context.Context, page int)
 		if sub.User != nil {
 			item.Username = strings.TrimSpace(sub.User.Username)
 		}
-		// 使用者名稱本身可能是電子郵件，公開排行不顯示，前端改顯示匿名。
+		// 用户名称本身可能是电子邮件，公开排行不显示，前端改显示匿名。
 		if strings.Contains(item.Username, "@") {
 			item.Username = ""
 		}

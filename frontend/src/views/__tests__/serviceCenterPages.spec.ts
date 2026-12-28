@@ -146,11 +146,11 @@ describe('dedicated Dynamic 5h pages', () => {
     expect(cardItems[1]!.classes()).not.toContain('bg-amber-50')
     expect(cardItems[2]!.text()).toContain('到期时间未知')
     expect(credits.text()).toContain('2 个账号有重置卡数据')
-    // 個別帳號不再顯示：沒有帳號表格、帳號名稱與帳號狀態
+    // 个别账号不再显示：没有账号表格、账号名称与账号状态
     expect(poolPanel.find('table').exists()).toBe(false)
     expect(poolPanel.text()).not.toContain('同名账号')
     expect(poolPanel.text()).not.toContain('窗口数据不完整')
-    // 只剩 5h 平均用量條；7d 無數據不顯示條
+    // 只剩 5h 平均用量条；7d 无数据不显示条
     expect(poolPanel.findAll('[role="progressbar"]')).toHaveLength(1)
     wrapper.unmount()
   })
@@ -269,7 +269,7 @@ describe('dedicated Dynamic 5h pages', () => {
     const text = wrapper.text()
     expect(text).toContain('admin.pressure5hPage.users')
     expect(wrapper.findAll('[role="progressbar"]')).toHaveLength(3)
-    // 欄位名稱已說明是五小時用量，進度條只顯示短標籤，手機卡片才放得下百分比。
+    // 栏位名称已说明是五小时用量，进度条只显示短标签，手机卡片才放得下百分比。
     const bar = wrapper.find('[role="progressbar"]')
     expect(bar.attributes('aria-label')).toBe('admin.pressure5hPage.usage')
     expect(bar.text()).toMatch(/^5h\d/)
@@ -359,25 +359,25 @@ describe('dedicated Dynamic 5h pages', () => {
   it('loads the weekly usage ranking on tab selection with only name, group and usage', async () => {
     getUserStatus.mockResolvedValue({ enabled: false })
     getRanking.mockResolvedValueOnce({
-      items: [{ rank: 1, username: '使用者甲', group_name: 'OpenAI (2x)', weekly_usage_usd: 12.34567891, weekly_limit_usd: 100 }, { rank: 2, username: '', group_name: 'OpenAI (1x)', weekly_usage_usd: 0, weekly_limit_usd: null }],
+      items: [{ rank: 1, username: '用户甲', group_name: 'OpenAI (2x)', weekly_usage_usd: 12.34567891, weekly_limit_usd: 100 }, { rank: 2, username: '', group_name: 'OpenAI (1x)', weekly_usage_usd: 0, weekly_limit_usd: null }],
       page: 1, has_more: true, updated_at: '2026-12-16T00:00:00Z',
-    }).mockResolvedValueOnce({ items: [{ rank: 51, username: '使用者乙', group_name: 'OpenAI (1x)', weekly_usage_usd: 1, weekly_limit_usd: 50 }], page: 2, has_more: false, updated_at: '2026-12-16T00:01:00Z' })
+    }).mockResolvedValueOnce({ items: [{ rank: 51, username: '用户乙', group_name: 'OpenAI (1x)', weekly_usage_usd: 1, weekly_limit_usd: 50 }], page: 2, has_more: false, updated_at: '2026-12-16T00:01:00Z' })
     const wrapper = mount(UserServiceCenterView, { global })
     await flushPromises()
     await wrapper.findAll('[role="tab"]')[3]!.trigger('click')
     await flushPromises()
     expect(getRanking).toHaveBeenCalledWith(1)
-    expect(wrapper.text()).toContain('使用者甲')
-    expect(wrapper.text()).toContain('匿名使用者')
+    expect(wrapper.text()).toContain('用户甲')
+    expect(wrapper.text()).toContain('匿名用户')
     expect(wrapper.text()).toContain('OpenAI (2x)')
     expect(wrapper.text()).toContain('$12.35 / $100.00')
     expect(wrapper.text()).toContain('$0.00')
-    expect(wrapper.findAll('[role="tabpanel"]').at(-1)!.findAll('th').map(th => th.text())).toEqual(['使用者名稱', '分組', '已用額度'])
-    await wrapper.findAll('button').find(button => button.text() === '下一頁')!.trigger('click')
+    expect(wrapper.findAll('[role="tabpanel"]').at(-1)!.findAll('th').map(th => th.text())).toEqual(['用户名称', '分组', '已用额度'])
+    await wrapper.findAll('button').find(button => button.text() === '下一页')!.trigger('click')
     await flushPromises()
     expect(getRanking).toHaveBeenLastCalledWith(2)
-    expect(wrapper.text()).toContain('使用者乙')
-    expect(wrapper.findAll('button').find(button => button.text() === '下一頁')!.attributes('disabled')).toBeDefined()
+    expect(wrapper.text()).toContain('用户乙')
+    expect(wrapper.findAll('button').find(button => button.text() === '下一页')!.attributes('disabled')).toBeDefined()
     wrapper.unmount()
   })
 
@@ -388,11 +388,11 @@ describe('dedicated Dynamic 5h pages', () => {
     await flushPromises()
     await wrapper.findAll('[role="tab"]')[3]!.trigger('click')
     await flushPromises()
-    expect(wrapper.find('[role="alert"]').text()).toContain('載入排行失敗')
-    await wrapper.findAll('button').find(button => button.text() === '重新整理')!.trigger('click')
+    expect(wrapper.find('[role="alert"]').text()).toContain('加载排行失败')
+    await wrapper.findAll('button').find(button => button.text() === '刷新')!.trigger('click')
     await flushPromises()
     expect(wrapper.find('[role="alert"]').exists()).toBe(false)
-    expect(wrapper.text()).toContain('目前沒有使用紀錄')
+    expect(wrapper.text()).toContain('目前没有使用记录')
     wrapper.unmount()
   })
 })

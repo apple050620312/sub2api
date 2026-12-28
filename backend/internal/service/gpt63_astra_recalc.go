@@ -20,7 +20,7 @@ const (
 	gpt63RecalcKey               = "gpt63_astra_price_recalc_v1"
 	gpt63RecalcLockID      int64 = 736242163358846303
 	gpt63RecalcAuditAction       = "subscription.gpt63_astra_price_recalc"
-	gpt63RecalcAuditReason       = "GPT-6.3 Astra 價格調整，減少訂閱已用量"
+	gpt63RecalcAuditReason       = "GPT-6.3 Astra 价格调整，减少订阅已用量"
 	gpt63RecalcBatchSize         = 200
 	gpt63RecalcScanPage          = 10000
 )
@@ -49,7 +49,7 @@ var gpt63RecalcV1 = gpt63RecalcSpec{
 var gpt63RecalcV2 = gpt63RecalcSpec{
 	name: "gpt63_astra_price_recalc_v2", key: "gpt63_astra_price_recalc_v2", lockID: 736242163358846304,
 	auditAction: "subscription.gpt63_astra_price_recalc_v2",
-	auditReason: "GPT-6.3 Astra 價格調整為 6.2 Astra 的 2/3，重算訂閱已用量",
+	auditReason: "GPT-6.3 Astra 价格调整为 6.2 Astra 的 2/3，重算订阅已用量",
 	increase:    true,
 }
 
@@ -58,7 +58,7 @@ var gpt63RecalcV2 = gpt63RecalcSpec{
 var gpt63RecalcV3 = gpt63RecalcSpec{
 	name: "gpt63_astra_price_recalc_v3", key: "gpt63_astra_price_recalc_v3", lockID: 736242163358846305,
 	auditAction: "subscription.gpt63_astra_price_recalc_v3",
-	auditReason: "GPT-6.3 Astra 價格改回 6.2 Astra 的 1/3，減少訂閱已用量",
+	auditReason: "GPT-6.3 Astra 价格改回 6.2 Astra 的 1/3，减少订阅已用量",
 }
 
 // gpt63RecalcSpecs lists the runs in the order they must execute.
@@ -201,12 +201,12 @@ func (r *GPT63AstraRecalculation) run(ctx context.Context, db *sql.DB) error {
 		err := r.processBatch(batchCtx, conn, &state)
 		cancel()
 		if err != nil {
-			return fmt.Errorf("處理 Astra 用量批次（最後完成的 ID %d）: %w", state.LastID, err)
+			return fmt.Errorf("处理 Astra 用量批次（最后完成的 ID %d）: %w", state.LastID, err)
 		}
 		state.log(r.spec.name + "_batch")
 	}
 	if err := r.invalidateCaches(ctx, conn); err != nil {
-		return fmt.Errorf("清除訂閱用量快取: %w", err)
+		return fmt.Errorf("清除订阅用量缓存: %w", err)
 	}
 
 	finishCtx, cancel := context.WithTimeout(ctx, 30*time.Second)
@@ -226,7 +226,7 @@ func loadGPT63RecalcState(ctx context.Context, conn *sql.Conn, key string) (gpt6
 	err := conn.QueryRowContext(ctx, "SELECT value FROM settings WHERE key = $1", key).Scan(&encoded)
 	if err == nil {
 		if err := json.Unmarshal(encoded, &state); err != nil {
-			return state, fmt.Errorf("讀取 Astra 回算進度: %w", err)
+			return state, fmt.Errorf("读取 Astra 回算进度: %w", err)
 		}
 		return state, nil
 	}
@@ -543,7 +543,7 @@ func writeGPT63Audit(ctx context.Context, tx *sql.Tx, spec gpt63RecalcSpec, stat
 		)
 	`, spec.auditAction, spec.auditReason, subscriptionID, userID, groupID)
 	if err != nil {
-		return fmt.Errorf("寫入訂閱用量稽核: %w", err)
+		return fmt.Errorf("写入订阅用量审计: %w", err)
 	}
 	added, err := result.RowsAffected()
 	state.Adjusted += added

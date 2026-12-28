@@ -18,7 +18,7 @@ func gpt63RecalcTestDB(t *testing.T) *sql.DB {
 	t.Helper()
 	dsn := os.Getenv("GPT63_ASTRA_TEST_DSN")
 	if dsn == "" {
-		t.Skip("設定 GPT63_ASTRA_TEST_DSN 可執行 PostgreSQL 整合測試")
+		t.Skip("设置 GPT63_ASTRA_TEST_DSN 可执行 PostgreSQL 集成测试")
 	}
 	db, err := sql.Open("postgres", dsn)
 	require.NoError(t, err)

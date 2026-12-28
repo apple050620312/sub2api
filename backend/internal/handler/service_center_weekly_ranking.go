@@ -8,10 +8,10 @@ import (
 	"github.com/gin-gonic/gin"
 )
 
-// WeeklyUsageRanking 回傳有效訂閱的本週已用額度排行，只含使用者名稱、分組與已用額度。
+// WeeklyUsageRanking 返回有效订阅的本周已用额度排行，只含用户名称、分组与已用额度。
 func (h *ServiceCenterHandler) WeeklyUsageRanking(c *gin.Context) {
 	if _, ok := middleware2.GetAuthSubjectFromContext(c); !ok {
-		response.Unauthorized(c, "使用者尚未登入")
+		response.Unauthorized(c, "用户尚未登录")
 		return
 	}
 	page := 1
@@ -19,7 +19,7 @@ func (h *ServiceCenterHandler) WeeklyUsageRanking(c *gin.Context) {
 		var err error
 		page, err = strconv.Atoi(raw)
 		if err != nil || page < 1 || page > 1_000_000 {
-			response.BadRequest(c, "頁碼無效")
+			response.BadRequest(c, "页码无效")
 			return
 		}
 	}
