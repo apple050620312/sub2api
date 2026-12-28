@@ -527,7 +527,7 @@ func (s *TelegramDiscordForwardService) deliverPending(ctx context.Context, cfg 
 		req.Header.Set("Content-Type", "application/json")
 		resp, err := s.client.Do(req)
 		if err != nil {
-			return errors.New("Discord Webhook 連線失敗，稍後重試")
+			return errors.New("無法連線至 Discord Webhook，稍後重試")
 		}
 		_, _ = io.Copy(io.Discard, io.LimitReader(resp.Body, 4096))
 		_ = resp.Body.Close()
@@ -551,7 +551,7 @@ func (s *TelegramDiscordForwardService) translate(ctx context.Context, text stri
 	for _, chunk := range splitTextUTF16(text, 600) {
 		endpoint, err := url.Parse(s.translationURL)
 		if err != nil {
-			return "", errors.New("Google 翻譯網址無效")
+			return "", errors.New("翻譯服務網址無效（Google）")
 		}
 		query := endpoint.Query()
 		query.Set("client", "gtx")
@@ -569,22 +569,22 @@ func (s *TelegramDiscordForwardService) translate(ctx context.Context, text stri
 		resp, err := s.client.Do(req)
 		if err != nil {
 			cancel()
-			return "", errors.New("Google 翻譯連線失敗")
+			return "", errors.New("翻譯服務連線失敗（Google）")
 		}
 		var result []json.RawMessage
 		if resp.StatusCode == http.StatusOK {
 			err = json.NewDecoder(io.LimitReader(resp.Body, 256<<10)).Decode(&result)
 		} else {
-			err = fmt.Errorf("Google 翻譯 HTTP %d", resp.StatusCode)
+			err = fmt.Errorf("翻譯服務 HTTP %d（Google）", resp.StatusCode)
 		}
 		_ = resp.Body.Close()
 		cancel()
 		if err != nil || len(result) == 0 {
-			return "", errors.New("Google 翻譯未回傳有效結果")
+			return "", errors.New("翻譯服務未回傳有效結果（Google）")
 		}
 		var sentences [][]json.RawMessage
 		if err := json.Unmarshal(result[0], &sentences); err != nil || len(sentences) == 0 {
-			return "", errors.New("Google 翻譯未回傳有效結果")
+			return "", errors.New("翻譯服務未回傳有效結果（Google）")
 		}
 		before := translated.Len()
 		for _, sentence := range sentences {
@@ -597,7 +597,7 @@ func (s *TelegramDiscordForwardService) translate(ctx context.Context, text stri
 			}
 		}
 		if translated.Len() == before {
-			return "", errors.New("Google 翻譯未回傳文字")
+			return "", errors.New("翻譯服務未回傳文字（Google）")
 		}
 	}
 	return translated.String(), nil
@@ -629,14 +629,14 @@ func splitTextUTF16(text string, limit int) []string {
 
 func (s *CodexResetWatchService) GetTelegramForward(ctx context.Context) (*TelegramDiscordForwardOverview, error) {
 	if s == nil || s.forward == nil {
-		return nil, errors.New("Telegram 轉發服務未啟用")
+		return nil, errors.New("轉發服務未啟用（Telegram）")
 	}
 	return s.forward.GetOverview(ctx)
 }
 
 func (s *CodexResetWatchService) UpdateTelegramForward(ctx context.Context, input TelegramDiscordForwardInput) (*TelegramDiscordForwardOverview, error) {
 	if s == nil || s.forward == nil {
-		return nil, errors.New("Telegram 轉發服務未啟用")
+		return nil, errors.New("轉發服務未啟用（Telegram）")
 	}
 	return s.forward.UpdateConfig(ctx, input)
 }
