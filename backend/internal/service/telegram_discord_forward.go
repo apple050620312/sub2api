@@ -115,7 +115,7 @@ func (r *telegramWebReader) ReadNew(ctx context.Context, channel string, after i
 		return r.scanEmbeds(ctx, channel, after)
 	}
 	if status != http.StatusOK {
-		return nil, fmt.Errorf("Telegram HTTP %d", status)
+		return nil, fmt.Errorf("telegram HTTP %d", status)
 	}
 	posts, err := parseTelegramPreview(body)
 	if err != nil {
@@ -478,14 +478,14 @@ func telegramForwardText(fragment string) string {
 			return strings.TrimSpace(result.String())
 		case xhtml.TextToken:
 			text := string(tokenizer.Text())
-			result.WriteString(text)
+			_, _ = result.WriteString(text)
 			if link != "" {
-				anchor.WriteString(text)
+				_, _ = anchor.WriteString(text)
 			}
 		case xhtml.StartTagToken, xhtml.SelfClosingTagToken:
 			tag := tokenizer.Token()
 			if tag.Data == "br" {
-				result.WriteByte('\n')
+				_ = result.WriteByte('\n')
 			}
 			if tag.Data == "a" {
 				for _, attr := range tag.Attr {
@@ -501,7 +501,7 @@ func telegramForwardText(fragment string) string {
 		case xhtml.EndTagToken:
 			if tokenizer.Token().Data == "a" && link != "" {
 				if strings.TrimSpace(anchor.String()) != link {
-					result.WriteString(" (" + link + ")")
+					_, _ = result.WriteString(" (" + link + ")")
 				}
 				link = ""
 			}
@@ -512,7 +512,7 @@ func telegramForwardText(fragment string) string {
 func (s *TelegramDiscordForwardService) deliverPending(ctx context.Context, cfg TelegramDiscordForwardConfig, state *telegramDiscordForwardState, channel string, entry *TelegramDiscordForwardChannel) error {
 	pending := entry.Pending
 	if pending.PostID <= 0 || pending.NextPart < 0 || pending.NextPart > len(pending.Chunks) || len(pending.Chunks) == 0 {
-		return errors.New("Telegram 轉發進度無效")
+		return errors.New("轉發進度無效")
 	}
 	for pending.NextPart < len(pending.Chunks) {
 		content := fmt.Sprintf("**@%s**\n%s\nhttps://t.me/%s/%d", channel, pending.Chunks[pending.NextPart], channel, pending.PostID)
@@ -522,7 +522,7 @@ func (s *TelegramDiscordForwardService) deliverPending(ctx context.Context, cfg 
 		}
 		req, err := http.NewRequestWithContext(ctx, http.MethodPost, cfg.WebhookURL, bytes.NewReader(payload))
 		if err != nil {
-			return errors.New("Discord Webhook 設定無效")
+			return errors.New("無效的 Discord Webhook 設定")
 		}
 		req.Header.Set("Content-Type", "application/json")
 		resp, err := s.client.Do(req)
@@ -593,7 +593,7 @@ func (s *TelegramDiscordForwardService) translate(ctx context.Context, text stri
 			}
 			var part string
 			if json.Unmarshal(sentence[0], &part) == nil {
-				translated.WriteString(part)
+				_, _ = translated.WriteString(part)
 			}
 		}
 		if translated.Len() == before {
@@ -618,7 +618,7 @@ func splitTextUTF16(text string, limit int) []string {
 			current.Reset()
 			units = 0
 		}
-		current.WriteRune(r)
+		_, _ = current.WriteRune(r)
 		units += width
 	}
 	if current.Len() > 0 {
