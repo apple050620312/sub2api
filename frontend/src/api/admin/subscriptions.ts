@@ -361,6 +361,30 @@ export async function updateResetWatch(config: CodexResetWatchConfig): Promise<C
   return data
 }
 
+export interface TelegramDiscordForwardOverview {
+  enabled: boolean
+  channels: string[]
+  has_webhook: boolean
+  status: Record<string, { last_post_id: number; initialized: boolean; last_checked_at?: string; last_error: string }>
+}
+
+export interface TelegramDiscordForwardInput {
+  enabled: boolean
+  channels: string[]
+  webhook_url: string
+  clear_webhook: boolean
+}
+
+export async function getTelegramDiscordForward(): Promise<TelegramDiscordForwardOverview> {
+  const { data } = await apiClient.get<TelegramDiscordForwardOverview>('/admin/subscriptions/telegram-discord-forward')
+  return data
+}
+
+export async function updateTelegramDiscordForward(config: TelegramDiscordForwardInput): Promise<TelegramDiscordForwardOverview> {
+  const { data } = await apiClient.put<TelegramDiscordForwardOverview>('/admin/subscriptions/telegram-discord-forward', config)
+  return data
+}
+
 export const subscriptionsAPI = {
   list,
   listResetSchedules,
@@ -368,6 +392,8 @@ export const subscriptionsAPI = {
   cancelResetSchedule,
   getResetWatch,
   updateResetWatch,
+  getTelegramDiscordForward,
+  updateTelegramDiscordForward,
   switchGroup,
   listPlatformConflicts,
   getById,

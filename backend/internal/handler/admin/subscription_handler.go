@@ -42,6 +42,44 @@ type codexResetWatcher interface {
 	UpdateConfig(ctx context.Context, cfg service.CodexResetWatchConfig) (*service.CodexResetWatchOverview, error)
 }
 
+type telegramDiscordForwarder interface {
+	GetTelegramForward(context.Context) (*service.TelegramDiscordForwardOverview, error)
+	UpdateTelegramForward(context.Context, service.TelegramDiscordForwardInput) (*service.TelegramDiscordForwardOverview, error)
+}
+
+func (h *SubscriptionHandler) GetTelegramForward(c *gin.Context) {
+	forwarder, ok := h.resetWatch.(telegramDiscordForwarder)
+	if !ok {
+		response.InternalError(c, "Telegram forwarding is not configured")
+		return
+	}
+	result, err := forwarder.GetTelegramForward(c.Request.Context())
+	if err != nil {
+		response.ErrorFrom(c, err)
+		return
+	}
+	response.Success(c, result)
+}
+
+func (h *SubscriptionHandler) UpdateTelegramForward(c *gin.Context) {
+	forwarder, ok := h.resetWatch.(telegramDiscordForwarder)
+	if !ok {
+		response.InternalError(c, "Telegram forwarding is not configured")
+		return
+	}
+	var req service.TelegramDiscordForwardInput
+	if err := c.ShouldBindJSON(&req); err != nil {
+		response.BadRequest(c, "Invalid request")
+		return
+	}
+	result, err := forwarder.UpdateTelegramForward(c.Request.Context(), req)
+	if err != nil {
+		response.ErrorFrom(c, err)
+		return
+	}
+	response.Success(c, result)
+}
+
 // WithResetWatch attaches the Codex reset watcher and returns the handler.
 func (h *SubscriptionHandler) WithResetWatch(svc codexResetWatcher) *SubscriptionHandler {
 	h.resetWatch = svc

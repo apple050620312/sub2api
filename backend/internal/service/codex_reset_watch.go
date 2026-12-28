@@ -2,6 +2,7 @@ package service
 
 import (
 	"context"
+	"database/sql"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -127,10 +128,11 @@ type CodexResetWatchOverview struct {
 }
 
 type telegramPost struct {
-	ID       int64
-	PostedAt time.Time
-	Title    string
-	Text     string
+	ID          int64
+	PostedAt    time.Time
+	Title       string
+	Text        string
+	ForwardText string
 }
 
 // telegramChannelReader returns the posts after `after` in ascending id order. On an
@@ -148,6 +150,7 @@ type CodexResetWatchService struct {
 	scheduler codexResetScheduler
 	reader    telegramChannelReader
 	now       func() time.Time
+	forward   *TelegramDiscordForwardService
 
 	mu     sync.Mutex // keeps two runs from overlapping; only RunOnce writes the state key
 	ctx    context.Context
@@ -164,8 +167,9 @@ func NewCodexResetWatchService(settings SettingRepository, scheduler codexResetS
 
 // ProvideCodexResetWatchService builds the watcher and starts its poller. The poller
 // does nothing until an admin enables it.
-func ProvideCodexResetWatchService(settings SettingRepository, schedules *SubscriptionResetScheduleService) *CodexResetWatchService {
+func ProvideCodexResetWatchService(settings SettingRepository, schedules *SubscriptionResetScheduleService, leaderLock LeaderLockCache, db *sql.DB) *CodexResetWatchService {
 	svc := NewCodexResetWatchService(settings, schedules, newTelegramWebReader())
+	svc.forward = NewTelegramDiscordForwardService(settings, leaderLock, db)
 	svc.Start()
 	return svc
 }
@@ -175,6 +179,9 @@ func (s *CodexResetWatchService) Start() {
 		return
 	}
 	s.start.Do(func() {
+		if s.forward != nil {
+			s.forward.Start()
+		}
 		s.wg.Add(1)
 		go s.loop()
 	})
@@ -185,6 +192,9 @@ func (s *CodexResetWatchService) Stop() {
 		return
 	}
 	s.stop.Do(func() {
+		if s.forward != nil {
+			s.forward.Stop()
+		}
 		s.cancel()
 		s.wg.Wait()
 	})
@@ -552,6 +562,7 @@ func parseTelegramEmbed(body []byte) (*telegramPost, error) {
 		plain := telegramEmbedBreakPattern.ReplaceAllString(string(text[1]), "\n")
 		plain = html.UnescapeString(telegramEmbedTagPattern.ReplaceAllString(plain, ""))
 		post.Text = strings.TrimSpace(plain)
+		post.ForwardText = telegramForwardText(string(text[1]))
 		for _, line := range strings.Split(post.Text, "\n") {
 			line = strings.TrimSpace(strings.TrimLeftFunc(line, func(r rune) bool { return !unicode.IsLetter(r) && !unicode.IsDigit(r) }))
 			if line != "" {

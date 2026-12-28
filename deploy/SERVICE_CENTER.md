@@ -127,4 +127,6 @@ Discord 通知使用持久化领取状态和固定 nonce。明确限流时稍后
 
 ## 更新
 
+Telegram 公開頻道訊息翻譯與 Discord Webhook 轉發位於服務管理的「订阅管理」分頁。翻譯使用 Google，首次設定和讀取限制見 [Telegram 訊息翻譯與 Discord 轉發](../docs/subscription-reset-schedules.md#telegram-訊息翻譯與-discord-轉發)。
+
 按 [部署说明](README.md#update-from-ghcr) 使用唯一的更新脚本 `update-ghcr.sh`。现有 Feature Image 工作流独立构建并直接发布 GHCR `latest`、`main` 和完整 SHA 标签，不等待 CI。需要验证特定版本时，使用完整 SHA 标签或 digest。

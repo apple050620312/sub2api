@@ -264,7 +264,7 @@ func initializeApplication(buildInfo handler.BuildInfo) (*Application, error) {
 	auditLogRepository := repository.NewAuditLogRepository(db)
 	auditLogService := service.ProvideAuditLogService(auditLogRepository, settingService)
 	subscriptionResetScheduleService := service.ProvideSubscriptionResetScheduleService(subscriptionResetScheduleRepository, subscriptionService, auditLogService)
-	codexResetWatchService := service.ProvideCodexResetWatchService(settingRepository, subscriptionResetScheduleService)
+	codexResetWatchService := service.ProvideCodexResetWatchService(settingRepository, subscriptionResetScheduleService, leaderLockCache, db)
 	adminSubscriptionHandler := handler.ProvideAdminSubscriptionHandler(subscriptionService, subscriptionSwitchService, subscriptionResetScheduleService, codexResetWatchService)
 	usageCleanupRepository := repository.NewUsageCleanupRepository(client, db)
 	usageCleanupService := service.ProvideUsageCleanupService(usageCleanupRepository, timingWheelService, dashboardAggregationService, configConfig)

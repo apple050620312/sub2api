@@ -142,7 +142,7 @@
         <div class="card overflow-visible">
           <div class="flex flex-wrap items-end justify-between gap-4 border-b border-gray-100 p-6 dark:border-dark-700">
             <div><h2 class="text-lg font-semibold">{{ t('serviceCenter.subscriptions.title') }}</h2><p class="mt-1 text-sm text-gray-500">{{ t('serviceCenter.subscriptions.description') }}</p></div>
-            <div class="flex w-full flex-wrap items-center gap-3 sm:w-auto"><button type="button" class="btn btn-secondary" data-test="open-reset-schedule" @click="showResetScheduleDialog = true">{{ t('admin.subscriptions.resetSchedule.button') }}</button><button type="button" class="btn btn-secondary" data-test="open-reset-watch" @click="showResetWatchDialog = true">{{ t('admin.subscriptions.resetWatch.button') }}</button><div class="w-full sm:w-72"><Select v-model="subscriptionUserId" :options="subscriptionUserOptions" remote clearable :loading="userSearching" :placeholder="t('serviceCenter.subscriptions.searchUser')" :aria-label="t('serviceCenter.subscriptions.searchUser')" @search="searchSubscriptionUsers" @update:model-value="changeSubscriptionUser" /></div></div>
+            <div class="flex w-full flex-wrap items-center gap-3 sm:w-auto"><button type="button" class="btn btn-secondary" data-test="open-reset-schedule" @click="showResetScheduleDialog = true">{{ t('admin.subscriptions.resetSchedule.button') }}</button><button type="button" class="btn btn-secondary" data-test="open-reset-watch" @click="showResetWatchDialog = true">{{ t('admin.subscriptions.resetWatch.button') }}</button><button type="button" class="btn btn-secondary" data-test="open-telegram-forward" @click="openTelegramForward">{{ t('serviceCenter.telegramForward.button') }}</button><div class="w-full sm:w-72"><Select v-model="subscriptionUserId" :options="subscriptionUserOptions" remote clearable :loading="userSearching" :placeholder="t('serviceCenter.subscriptions.searchUser')" :aria-label="t('serviceCenter.subscriptions.searchUser')" @search="searchSubscriptionUsers" @update:model-value="changeSubscriptionUser" /></div></div>
           </div>
           <div class="p-4 md:p-0"><DataTable :columns="subscriptionColumns" :data="subscriptions" :loading="subscriptionsLoading" row-key="id" :actions-count="1">
             <template #cell-user="{ row }">{{ row.user?.email || `#${row.user_id}` }}</template>
@@ -154,6 +154,18 @@
         </div>
         <SubscriptionResetScheduleDialog :show="showResetScheduleDialog" @close="showResetScheduleDialog = false" />
         <CodexResetWatchDialog :show="showResetWatchDialog" @close="showResetWatchDialog = false" />
+        <BaseDialog :show="showTelegramForward" :title="t('serviceCenter.telegramForward.title')" width="normal" @close="showTelegramForward = false">
+          <form class="space-y-4" data-test="telegram-forward-form" @submit.prevent="saveTelegramForward">
+            <p class="text-sm text-gray-500">{{ t('serviceCenter.telegramForward.hint') }}</p>
+            <div class="flex items-center justify-between gap-3"><label for="telegram-forward-enabled" class="input-label">{{ t('serviceCenter.telegramForward.enabled') }}</label><Toggle id="telegram-forward-enabled" v-model="telegramForward.enabled" :aria-label="t('serviceCenter.telegramForward.enabled')" /></div>
+            <Input id="telegram-forward-channels" v-model="telegramForwardChannels" :label="t('serviceCenter.telegramForward.channels')" :hint="t('serviceCenter.telegramForward.channelsHint')" />
+            <Input id="telegram-forward-webhook" v-model="telegramForward.webhook_url" type="password" autocomplete="new-password" :label="t('serviceCenter.telegramForward.webhook')" :placeholder="telegramForwardHasWebhook ? t('serviceCenter.telegramForward.webhookSaved') : 'https://discord.com/api/webhooks/…'" />
+            <label v-if="telegramForwardHasWebhook" class="flex items-center gap-2 text-sm"><input v-model="telegramForward.clear_webhook" type="checkbox" />{{ t('serviceCenter.telegramForward.clearWebhook') }}</label>
+            <p v-if="telegramForwardError" role="alert" class="text-sm text-red-600 dark:text-red-400">{{ telegramForwardError }}</p>
+            <ul v-if="telegramForwardStatus" class="space-y-1 text-xs text-gray-500"><li v-for="channel in telegramForwardSavedChannels" :key="channel"><span class="font-medium">@{{ channel }}</span><span v-if="telegramForwardStatus[channel]?.last_checked_at"> · {{ t('serviceCenter.telegramForward.lastChecked', { time: formatDateTimeToMinute(telegramForwardStatus[channel].last_checked_at!), id: telegramForwardStatus[channel].last_post_id }) }}</span><span v-if="telegramForwardStatus[channel]?.last_error" class="block break-words text-red-600">{{ telegramForwardStatus[channel].last_error }}</span></li></ul>
+            <div class="flex justify-end"><button type="submit" class="btn btn-primary" :disabled="telegramForwardSaving || !telegramForwardLoaded">{{ t('serviceCenter.telegramForward.save') }}</button></div>
+          </form>
+        </BaseDialog>
         <BaseDialog :show="!!switchingSubscription" :title="t('admin.subscriptions.switchGroup.title')" width="narrow" @close="closeSwitchGroup">
           <form v-if="switchingSubscription" id="switch-group-form" class="space-y-4" @submit.prevent="submitSwitchGroup">
             <p class="text-sm text-gray-600 dark:text-gray-400">{{ t('admin.subscriptions.switchGroup.description') }} <strong>{{ switchingSubscription.user?.email || `#${switchingSubscription.user_id}` }}</strong></p>
@@ -238,6 +250,8 @@ import { getPanelCustomCSS, updatePanelCustomCSS, type PanelCustomCSS, type Pane
 import { subscriptionsAPI, type SubscriptionPlatformConflict } from '@/api/admin/subscriptions'
 import { getAll as getAllGroups } from '@/api/admin/groups'
 import { searchUsers, type SimpleUser } from '@/api/admin/usage'
+import { formatDateTimeToMinute } from '@/utils/format'
+import { extractApiErrorMessage } from '@/utils/apiError'
 import { previewPanelCustomCss, reloadPanelCustomCss, stopPanelCustomCssPreview } from '@/utils/panelCustomCss'
 import type { AdminGroup, Dynamic5hAdminOverview, Dynamic5hAdminUserStatus, UserSubscription } from '@/types'
 import { serviceCenterAPI, type ServiceCenterConfig } from '@/api/admin/serviceCenter'
@@ -252,6 +266,43 @@ const route = useRoute()
 const availableTabs: Tab[] = ['usage', 'accounts', 'discord', 'onboarding', 'subscriptions', 'appearance']
 const showResetScheduleDialog = ref(false)
 const showResetWatchDialog = ref(false)
+const showTelegramForward = ref(false)
+const telegramForward = reactive({ enabled: false, webhook_url: '', clear_webhook: false })
+const telegramForwardChannels = ref('')
+const telegramForwardSavedChannels = ref<string[]>([])
+const telegramForwardHasWebhook = ref(false)
+const telegramForwardStatus = ref<Awaited<ReturnType<typeof subscriptionsAPI.getTelegramDiscordForward>>['status'] | null>(null)
+const telegramForwardSaving = ref(false)
+const telegramForwardLoaded = ref(false)
+const telegramForwardError = ref('')
+function applyTelegramForward(data: Awaited<ReturnType<typeof subscriptionsAPI.getTelegramDiscordForward>>) {
+  Object.assign(telegramForward, { enabled: data.enabled, webhook_url: '', clear_webhook: false })
+  telegramForwardChannels.value = data.channels.join(', ')
+  telegramForwardSavedChannels.value = data.channels
+  telegramForwardHasWebhook.value = data.has_webhook
+  telegramForwardStatus.value = data.status
+}
+
+async function openTelegramForward() {
+  showTelegramForward.value = true
+  telegramForwardLoaded.value = false
+  telegramForwardError.value = ''
+  try {
+    applyTelegramForward(await subscriptionsAPI.getTelegramDiscordForward())
+    telegramForwardLoaded.value = true
+  } catch { telegramForwardError.value = t('serviceCenter.telegramForward.loadError') }
+}
+
+async function saveTelegramForward() {
+  telegramForwardSaving.value = true
+  telegramForwardError.value = ''
+  try {
+    const channels = telegramForwardChannels.value.split(/[\s,，]+/).map(item => item.trim()).filter(Boolean)
+    applyTelegramForward(await subscriptionsAPI.updateTelegramDiscordForward({ ...telegramForward, channels }))
+    app.showSuccess(t('serviceCenter.telegramForward.saved'))
+  } catch (error) { telegramForwardError.value = extractApiErrorMessage(error, t('serviceCenter.telegramForward.saveError')) }
+  finally { telegramForwardSaving.value = false }
+}
 const tab = ref<Tab>(availableTabs.includes(route.query.tab as Tab) ? route.query.tab as Tab : 'usage')
 const isSetupTab = computed(() => setupTabs.some(panel => panel.value === tab.value))
 const managementTiers = Array.from({ length: 5 }, (_, index) => ({ key: String(index + 1), label: index === 4 ? '5 个及以上 Plus 等值' : `${index + 1} 个 Plus 等值`, example: index === 4 ? '5 支 Plus / 1 支 Pro 5x / 1 支 Business Premium' : `${index + 1} 支 Plus 或 Business Standard` }))

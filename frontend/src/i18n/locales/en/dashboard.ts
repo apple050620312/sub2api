@@ -65,6 +65,22 @@ export default {
     description: 'Manage account access, setup and rolling usage in one place.',
     unsavedRefresh: 'Refreshing will discard your unsaved changes. Continue?',
     setupTitle: 'Setup guide',
+    telegramForward: {
+      button: 'Telegram forwarding',
+      title: 'Translate and forward Telegram posts',
+      hint: 'Translate new posts from selected public channels into Traditional Chinese with Google Translate and send them to Discord. If translation is unavailable, the original text is forwarded with a note.',
+      enabled: 'Enable forwarding',
+      channels: 'Telegram channels',
+      channelsHint: 'Separate with commas or spaces, up to 8. New posts are forwarded after enabling.',
+      webhook: 'Discord webhook URL',
+      webhookSaved: 'Configured. Leave blank to keep the current URL.',
+      clearWebhook: 'Remove the saved URL',
+      lastChecked: 'Last checked {time}, processed through #{id}',
+      save: 'Save settings',
+      saved: 'Telegram forwarding settings saved',
+      loadError: 'Could not load forwarding settings',
+      saveError: 'Could not save. Check the channels and webhook URL.'
+    },
     subscriptions: {
       tab: 'Subscriptions',
       title: 'Subscription management',

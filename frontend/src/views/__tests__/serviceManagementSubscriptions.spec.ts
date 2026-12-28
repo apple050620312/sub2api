@@ -1,11 +1,11 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { flushPromises, mount } from '@vue/test-utils'
 
-const api = vi.hoisted(() => ({ list: vi.fn(), switchGroup: vi.fn(), conflicts: vi.fn(), groups: vi.fn(), success: vi.fn(), error: vi.fn() }))
+const api = vi.hoisted(() => ({ list: vi.fn(), switchGroup: vi.fn(), conflicts: vi.fn(), groups: vi.fn(), success: vi.fn(), error: vi.fn(), getForward: vi.fn(), saveForward: vi.fn() }))
 vi.mock('vue-router', () => ({ useRoute: () => ({ query: { tab: 'subscriptions' } }) }))
 vi.mock('vue-i18n', async () => ({ ...await vi.importActual<typeof import('vue-i18n')>('vue-i18n'), useI18n: () => ({ t: (key: string) => key }) }))
 vi.mock('@/stores/app', () => ({ useAppStore: () => ({ showSuccess: api.success, showError: api.error }) }))
-vi.mock('@/api/admin/subscriptions', () => ({ default: {}, subscriptionsAPI: { list: api.list, switchGroup: api.switchGroup, listPlatformConflicts: api.conflicts } }))
+vi.mock('@/api/admin/subscriptions', () => ({ default: {}, subscriptionsAPI: { list: api.list, switchGroup: api.switchGroup, listPlatformConflicts: api.conflicts, getTelegramDiscordForward: api.getForward, updateTelegramDiscordForward: api.saveForward } }))
 vi.mock('@/api/admin/groups', () => ({ default: {}, getAll: api.groups }))
 vi.mock('@/api/admin/dashboard', () => ({ default: {}, getDynamic5hPressureOverview: vi.fn().mockResolvedValue({ pool: { enabled: false }, users: [], accounts: [], audit_logs: [] }), getDynamic5hPressureConfig: vi.fn().mockResolvedValue({ peak_threshold: 1, normal_threshold: 0.9 }), resetDynamic5hUser: vi.fn(), setDynamic5hPressureConfig: vi.fn(), setDynamic5hUserPolicy: vi.fn() }))
 vi.mock('@/api/admin/serviceCenter', () => ({ default: {}, serviceCenterAPI: {}, getPanelCustomCSS: vi.fn(), updatePanelCustomCSS: vi.fn() }))
@@ -31,9 +31,26 @@ beforeEach(() => {
   api.list.mockResolvedValue({ items: rows, total: 1 })
   api.groups.mockResolvedValue(groups)
   api.conflicts.mockResolvedValue([])
+  api.getForward.mockResolvedValue({ enabled: false, channels: ['codex_resets'], has_webhook: false, status: {} })
+  api.saveForward.mockResolvedValue({ enabled: true, channels: ['codex_resets'], has_webhook: true, status: {} })
 })
 
 describe('service management subscriptions', () => {
+  it('saves Telegram forwarding settings without displaying a saved webhook', async () => {
+    const wrapper = mountView()
+    await flushPromises()
+    await wrapper.get('[data-test="open-telegram-forward"]').trigger('click')
+    await flushPromises()
+    await wrapper.get('#telegram-forward-enabled').trigger('click')
+    await wrapper.get('#telegram-forward-webhook').setValue('https://discord.com/api/webhooks/123/token')
+    await wrapper.get('[data-test="telegram-forward-form"]').trigger('submit')
+    await flushPromises()
+    expect(api.saveForward).toHaveBeenCalledWith({ enabled: true, channels: ['codex_resets'], webhook_url: 'https://discord.com/api/webhooks/123/token', clear_webhook: false })
+    expect((wrapper.get('#telegram-forward-webhook').element as HTMLInputElement).value).toBe('')
+    expect(api.success).toHaveBeenCalledWith('serviceCenter.telegramForward.saved')
+    wrapper.unmount()
+  })
+
   it('only offers eligible groups on the same platform and moves the subscription', async () => {
     api.switchGroup.mockResolvedValue({ moved_api_keys: 2 })
     const wrapper = mountView()

@@ -36,6 +36,18 @@
 - 預設頻道從 2026-12-19 那次重置的貼文之後開始讀，不會重放歷史；新增的頻道從頭讀，舊貼文因超過 12 小時只會記為「已過期」。
 - 設定存於 `settings` 的 `codex_reset_watch_config`，各頻道讀取進度、等待中的確認與最近 30 則判斷結果存於 `codex_reset_watch_state`。
 
+## Telegram 訊息翻譯與 Discord 轉發
+
+在「服務管理 → 訂閱管理」點選「Telegram 消息转发」，填入公開頻道與 Discord Webhook，再啟用並儲存。預設關閉，頻道清單預設為自動重置使用的四個頻道，最多可設定 8 個。設定與進度獨立於自動重置，即使自動重置關閉也能轉發。
+
+每個頻道約每分鐘檢查一次，只轉發啟用或加入頻道後發布的新貼文。貼文傳至 Google 翻譯並自動偵測來源語言，目標語言為繁體中文。翻譯服務連線失敗或被限流時，系統會標明翻譯不可用並轉發原文，避免漏掉通知。
+
+Webhook 僅接受 Discord 官方 HTTPS Webhook 網址，儲存後介面不會再次顯示網址。訊息附原始 Telegram 連結，不允許觸發 Discord mention。純媒體貼文會傳送原文連結。長文字會分段，轉發失敗時保留進度，下次檢查重試；已成功傳送的分段會記錄進度。若 Discord 接收成功後連線中斷或進度儲存失敗，重試仍可能重複發送該分段。
+
+讀取依賴 Telegram 公開網頁，支援可公開讀取的頻道或貼文，不支援需要登入的私人頻道。關閉公開預覽的頻道須逐個讀取貼文；新加入且沒有已知進度的頻道會先掃描歷史編號，需較長時間追上最新訊息。每次逐篇掃描 30 個編號，若連續 30 個編號都無法讀取，無法判斷更後面的貼文。重新啟用、變更頻道或首次啟用只轉發新的貼文，已等待重試的訊息除外。
+
+設定存於 `settings.telegram_discord_forward_config`，進度與待發送分段存於 `settings.telegram_discord_forward_state`。Webhook 是密鑰，設定讀取 API 只回傳 `has_webhook`。服務透過 Redis 鎖與資料庫後備鎖協調多個程序。部署新映像不需額外資料表，退回舊版時會停止轉發並保留設定與進度。
+
 ## API
 
 | 方法 | 路徑 | 說明 |
@@ -45,6 +57,8 @@
 | POST | `/api/v1/admin/subscriptions/reset-schedules/:id/cancel` | 取消待執行的預約；非待執行回傳 409，不存在回傳 404 |
 | GET | `/api/v1/admin/subscriptions/reset-watch` | 取得自動同步設定（`config`）與讀取狀態（`state`） |
 | PUT | `/api/v1/admin/subscriptions/reset-watch` | 更新設定，body：`{"enabled":true,"channels":["willcodexreset","codex_resets","aisenteylab","codexresetalerts"],"min_confirmations":2,"delay_minutes":15,"reset_daily":true,"reset_weekly":true,"reset_monthly":true}` |
+| GET | `/api/v1/admin/subscriptions/telegram-discord-forward` | 取得轉發設定與頻道狀態，不回傳 Webhook 網址 |
+| PUT | `/api/v1/admin/subscriptions/telegram-discord-forward` | 更新 `enabled`、`channels`、`webhook_url`、`clear_webhook`；空網址保留既有值 |
 
 回傳欄位：`id`、`run_at`、`reset_daily`、`reset_weekly`、`reset_monthly`、`status`（`pending`／`running`／`completed`／`failed`／`canceled`）、`affected_count`、`failed_count`、`error_message`、`created_by`、`created_by_email`、`source`（自動建立時才有值）、`created_at`、`started_at`、`finished_at`。
 

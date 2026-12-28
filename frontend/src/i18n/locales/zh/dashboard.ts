@@ -65,6 +65,22 @@ export default {
     description: '在同一页面完成账号接入、使用配置和滚动用量查看。',
     unsavedRefresh: '刷新将丢弃尚未保存的修改，是否继续？',
     setupTitle: '新手引导',
+    telegramForward: {
+      button: 'Telegram 消息转发',
+      title: 'Telegram 消息翻译与转发',
+      hint: '读取所选公开频道的新消息，经 Google 翻译为繁体中文后发送至 Discord。翻译暂时不可用时会注明并转发原文。',
+      enabled: '启用转发',
+      channels: 'Telegram 频道',
+      channelsHint: '以逗号或空格分隔，最多 8 个。启用后转发新消息。',
+      webhook: 'Discord Webhook 链接',
+      webhookSaved: '已设置，留空可保留现有链接',
+      clearWebhook: '删除已保存的链接',
+      lastChecked: '上次检查 {time}，已处理至 #{id}',
+      save: '保存设置',
+      saved: '已保存 Telegram 转发设置',
+      loadError: '读取转发设置失败',
+      saveError: '保存失败，请检查频道和 Webhook 链接'
+    },
     subscriptions: {
       tab: '订阅管理',
       title: '订阅管理',
