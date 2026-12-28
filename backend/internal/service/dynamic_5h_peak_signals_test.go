@@ -4,6 +4,7 @@ package service
 
 import (
 	"context"
+	"errors"
 	"testing"
 	"time"
 
@@ -109,37 +110,47 @@ func TestDynamic5hMeasuredBurnNeedsHalfTheUsableAccounts(t *testing.T) {
 }
 
 func TestDynamic5hPoolSaturated(t *testing.T) {
-	require.False(t, dynamic5hPoolSaturated(0, 0, 0))
-	require.False(t, dynamic5hPoolSaturated(2, 4, 9))
-	require.True(t, dynamic5hPoolSaturated(3, 0, 9), "three no-account failures in ten minutes")
-	require.True(t, dynamic5hPoolSaturated(0, 5, 9), "at least half the accounts blocked")
-	require.False(t, dynamic5hPoolSaturated(0, 1, 1), "a single-account pool needs real failures")
+	require.False(t, dynamic5hPoolSaturated(0, 0, 0, 0))
+	require.False(t, dynamic5hPoolSaturated(2, 2, 4, 9))
+	require.True(t, dynamic5hPoolSaturated(3, 2, 1, 9), "several users find no account while accounts are blocked")
+	require.False(t, dynamic5hPoolSaturated(50, 1, 1, 9), "one user alone cannot force peak for everyone")
+	require.False(t, dynamic5hPoolSaturated(50, 5, 0, 9), "failures without any blocked account are not pool exhaustion")
+	require.True(t, dynamic5hPoolSaturated(0, 0, 5, 9), "at least half the accounts blocked")
+	require.False(t, dynamic5hPoolSaturated(0, 0, 1, 1), "a single-account pool needs real failures")
 }
 
 func TestDynamic5hExhaustionLogKeepsTenMinutes(t *testing.T) {
 	now := time.Date(2026, 12, 29, 12, 0, 0, 0, time.UTC)
 	log := &dynamic5hExhaustionLog{}
-	log.note(now.Add(-11 * time.Minute))
-	log.note(now.Add(-9 * time.Minute))
-	log.note(now.Add(-time.Minute))
-	require.Equal(t, 2, log.count(now))
+	log.note(now.Add(-11*time.Minute), 1)
+	log.note(now.Add(-9*time.Minute), 2)
+	log.note(now.Add(-time.Minute), 2)
+	log.note(now.Add(-time.Minute), 0)
+	events, users := log.count(now)
+	require.Equal(t, 3, events)
+	require.Equal(t, 1, users, "unknown users and repeats do not add distinct users")
 	for i := 0; i < dynamic5hExhaustionMaxEvents+10; i++ {
-		log.note(now)
+		log.note(now, 3)
 	}
-	require.Equal(t, dynamic5hExhaustionMaxEvents, log.count(now))
+	events, users = log.count(now)
+	require.Equal(t, dynamic5hExhaustionMaxEvents, events)
+	require.Equal(t, 1, users)
 }
 
 func TestDynamic5hRefreshSaturationKeepsPeak(t *testing.T) {
 	now := time.Date(2026, 12, 29, 12, 0, 0, 0, time.UTC)
 	svc, ctx := newDynamic5hTestService(t, now)
-	svc.accountRepo = &dynamic5hPublicAccountRepository{accounts: []Account{dynamic5hTestAccount(1, now, 5, 4*time.Hour), dynamic5hTestAccount(2, now, 5, 4*time.Hour)}}
+	limited := dynamic5hTestAccount(3, now, 100, time.Hour)
+	limitedUntil := now.Add(time.Hour)
+	limited.RateLimitResetAt = &limitedUntil
+	svc.accountRepo = &dynamic5hPublicAccountRepository{accounts: []Account{dynamic5hTestAccount(1, now, 5, 4*time.Hour), dynamic5hTestAccount(2, now, 5, 4*time.Hour), limited}}
 	status, err := svc.Refresh(ctx)
 	require.NoError(t, err)
 	require.Equal(t, Dynamic5hPressureNormal, status.State)
 	require.False(t, status.Saturated)
 
 	for i := 0; i < dynamic5hExhaustionMinEvents; i++ {
-		svc.exhaustion.note(now.Add(-time.Minute))
+		svc.exhaustion.note(now.Add(-time.Minute), int64(i+1))
 	}
 	status, err = svc.Refresh(ctx)
 	require.NoError(t, err)
@@ -184,14 +195,22 @@ func TestDynamic5hLimitRatioSharesCapacityByWeeklyLimit(t *testing.T) {
 		4: {WeeklyLimitUSD: 150, UsageUSD: 90}, // 豁免
 	}}
 	svc.policyRepo = &dynamic5hSnapshotRepository{policies: map[int64]Dynamic5hUserPolicy{4: {Exempt: true}}}
-	ratio := svc.dynamic5hLimitRatio(ctx, 30, now)
+	ratio, ok := svc.dynamic5hLimitRatio(ctx, 30, now)
+	require.True(t, ok)
 	require.InDelta(t, 0.4, ratio, 1e-9, "($30 capacity + $30 already used) / $150 weekly")
 	require.InDelta(t, 20.0, subscription5hLimitUSD(50, ratio), 1e-9)
 	require.InDelta(t, 40.0, subscription5hLimitUSD(100, ratio), 1e-9)
-	require.Equal(t, 1.0, svc.dynamic5hLimitRatio(ctx, 10_000, now), "the ratio never exceeds the weekly limit")
+	ratio, _ = svc.dynamic5hLimitRatio(ctx, 10_000, now)
+	require.Equal(t, 1.0, ratio, "the ratio never exceeds the weekly limit")
 
 	svc.quotaRepo = &subscription5hTestRepository{quotas: map[int64]Subscription5hQuota{1: {WeeklyLimitUSD: 50}}}
-	require.Zero(t, svc.dynamic5hLimitRatio(ctx, 30, now), "no active user keeps the fixed ratio")
+	ratio, ok = svc.dynamic5hLimitRatio(ctx, 30, now)
+	require.True(t, ok)
+	require.Zero(t, ratio, "no active user keeps the fixed ratio")
+
+	svc.quotaRepo = &subscription5hTestRepository{quotas: map[int64]Subscription5hQuota{1: {WeeklyLimitUSD: 50, UsageUSD: 5}}, err: errors.New("db down")}
+	_, ok = svc.dynamic5hLimitRatio(ctx, 30, now)
+	require.False(t, ok, "read failures keep the previous ratio instead of falling back to 15%")
 }
 
 func TestSubscription5hLimitUSD(t *testing.T) {

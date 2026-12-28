@@ -54,8 +54,9 @@ type Dynamic5hPressureStatus struct {
 	NormalThreshold     float64    `json:"normal_threshold"`
 	// BurnMeasured 表示消耗速度来自约 30 分钟的实测用量变化，否则为推估值。
 	BurnMeasured bool `json:"burn_measured"`
-	// Saturated 表示号池已塞爆（最近 10 分钟多笔没有可用账号，或至少一半账号暂时
-	// 无法使用），此时不论压力值都维持尖峰。ExhaustionEvents 是最近 10 分钟的笔数。
+	// Saturated 表示号池已塞爆（至少一半账号暂时无法使用；或最近 10 分钟多位用户
+	// 遇到没有可用账号且有账号被挡），此时不论压力值都维持尖峰。ExhaustionEvents
+	// 是最近 10 分钟没有可用账号的笔数。
 	Saturated        bool `json:"saturated"`
 	ExhaustionEvents int  `json:"exhaustion_events"`
 	// CapacityUSD 是未来 5 小时号池可提供的额度换算成的计费金额，USDPerCapacityUnit
@@ -469,7 +470,10 @@ func (s *Dynamic5hPressureService) Refresh(ctx context.Context) (Dynamic5hPressu
 			}
 		}
 	}
-	measuredRates := s.dynamic5hMeasuredBurnRates(ctx, windows, now)
+	// 三个尖峰信号共用较短的时限：查询变慢时退回原本的推估，不拖住状态发布。
+	signalCtx, cancelSignals := context.WithTimeout(ctx, dynamic5hSignalTimeout)
+	defer cancelSignals()
+	measuredRates := s.dynamic5hMeasuredBurnRates(signalCtx, windows, now)
 	raw, remaining, burnPerHour, projected := calculateDynamic5hPressureWithRates(windows, now, measuredRates)
 	previous := s.loadStatus(ctx)
 	pressure := raw
@@ -481,13 +485,18 @@ func (s *Dynamic5hPressureService) Refresh(ctx context.Context) (Dynamic5hPressu
 	}
 	pressure = math.Min(100, pressure)
 	state := nextDynamic5hPressureState(previous.State, pressure, len(windows) > 0, pressureCfg)
-	exhaustionEvents := s.exhaustionLog().count(now)
-	saturated := dynamic5hPoolSaturated(exhaustionEvents, blockedCount, len(windows))
+	exhaustionEvents, exhaustionUsers := s.exhaustionLog().count(now)
+	saturated := dynamic5hPoolSaturated(exhaustionEvents, exhaustionUsers, blockedCount, len(windows))
 	if saturated {
 		state = Dynamic5hPressurePeak
 	}
-	usdPerUnit := s.dynamic5hUSDPerUnit(ctx, windows, now)
+	usdPerUnit := s.dynamic5hUSDPerUnit(signalCtx, windows, now)
 	capacityUSD := dynamic5hCapacityUnits(windows, now) * usdPerUnit
+	limitRatio, ok := s.dynamic5hLimitRatio(signalCtx, capacityUSD, now)
+	if !ok {
+		// 读取失败时沿用上一次的比例，而不是退回固定 15%。
+		limitRatio = previous.LimitRatio
+	}
 	status := Dynamic5hPressureStatus{
 		Enabled: true, DataAvailable: len(windows) > 0,
 		Pressure: pressure, RawPressure: raw, State: state, PeakActive: state == Dynamic5hPressurePeak,
@@ -499,7 +508,7 @@ func (s *Dynamic5hPressureService) Refresh(ctx context.Context) (Dynamic5hPressu
 		PeakThreshold:       pressureCfg.PeakThreshold, NormalThreshold: pressureCfg.NormalThreshold,
 		BurnMeasured: measuredRates != nil, Saturated: saturated, ExhaustionEvents: exhaustionEvents,
 		CapacityUSD: capacityUSD, USDPerCapacityUnit: usdPerUnit,
-		LimitRatio: s.dynamic5hLimitRatio(ctx, capacityUSD, now),
+		LimitRatio: limitRatio,
 	}
 	s.storeStatus(ctx, status)
 	return status, nil
@@ -1069,7 +1078,10 @@ func (s *Dynamic5hPressureService) storeStatus(ctx context.Context, status Dynam
 	s.status = status
 	s.mu.Unlock()
 	if s.cache != nil {
-		if err := s.cache.StoreStatus(ctx, status); err != nil {
+		// 计算可能已用掉调用方的时限；发布状态使用独立的短时限。
+		storeCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 2*time.Second)
+		defer cancel()
+		if err := s.cache.StoreStatus(storeCtx, status); err != nil {
 			s.metrics.statusWriteFailures.Add(1)
 			slog.Warn("dynamic 5h pressure status persistence failed", "error", err)
 		}

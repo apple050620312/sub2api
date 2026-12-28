@@ -17,15 +17,17 @@ func noteDynamic5hPoolExhaustion(c *gin.Context) {
 	if c.Request != nil && c.Request.URL != nil {
 		path = c.Request.URL.Path
 	}
-	ctx := c.Request
-	platform := ""
-	if ctx != nil {
-		platform = resolveOpsPlatform(ctx.Context(), getOpsAPIKey(c), guessPlatformFromPath(path))
-	} else {
-		platform = guessPlatformFromPath(path)
+	apiKey := getOpsAPIKey(c)
+	platform := guessPlatformFromPath(path)
+	if c.Request != nil {
+		platform = resolveOpsPlatform(c.Request.Context(), apiKey, platform)
 	}
 	if platform != service.PlatformOpenAI {
 		return
 	}
-	service.NoteDynamic5hPoolExhausted(time.Now())
+	var userID int64
+	if apiKey != nil {
+		userID = apiKey.UserID
+	}
+	service.NoteDynamic5hPoolExhausted(time.Now(), userID)
 }

@@ -10,8 +10,10 @@ import (
 // 尖峰判断使用的三个信号：
 //  1. 实测消耗速度：比较各账号现在与约 30 分钟前的 5 小时用量，而不是以
 //     “窗口已用量 ÷ 窗口已过时间”推估（窗口刚开始时会严重高估）。
-//  2. 号池饱和：最近 10 分钟有多笔“没有可用账号”，或至少一半账号暂时无法使用时，
-//     压力值再低也维持尖峰（塞爆时消耗量测不到，压力值反而会下降）。
+//  2. 号池饱和：最近 10 分钟有多位用户遇到“没有可用账号”且号池确实有账号被挡，
+//     或至少一半账号暂时无法使用时，压力值再低也维持尖峰（塞爆时消耗量测不到，
+//     压力值反而会下降）。只看失败笔数的话，单一用户反复打到没有账号的分组就能
+//     让所有人进入尖峰，所以要求多位用户与号池本身的证据。
 //  3. 依剩余容量分配的个人 5 小时上限：未来 5 小时号池能提供的额度（美元）依
 //     周额度比例分给最近 5 小时有用量的用户，取代固定的周额度 15%。
 const (
@@ -24,8 +26,10 @@ const (
 	dynamic5hMinUSDPerUnit       = 0.5
 	dynamic5hMaxUSDPerUnit       = 100.0
 	dynamic5hResetJitter         = 2 * time.Minute
+	dynamic5hSignalTimeout       = 3 * time.Second
 	dynamic5hExhaustionWindow    = 10 * time.Minute
 	dynamic5hExhaustionMinEvents = 3
+	dynamic5hExhaustionMinUsers  = 2
 	dynamic5hExhaustionMaxEvents = 1024
 	// subscription5hFloorUSD 是尖峰时每人至少保留的 5 小时额度（不超过周额度），
 	// 让轻度用户在号池吃紧时仍能少量使用。
@@ -63,43 +67,57 @@ type Dynamic5hAccountQuotaHistoryRepository interface {
 // dynamic5hExhaustionLog 记录“没有可用账号”的请求时间，只保留最近的事件。
 type dynamic5hExhaustionLog struct {
 	mu     sync.Mutex
-	events []time.Time
+	events []dynamic5hExhaustionEvent
+}
+
+type dynamic5hExhaustionEvent struct {
+	at     time.Time
+	userID int64
 }
 
 var dynamic5hPoolExhaustion = &dynamic5hExhaustionLog{}
 
-// NoteDynamic5hPoolExhausted 记录一笔因号池没有可用账号而失败的 OpenAI 请求。
-func NoteDynamic5hPoolExhausted(at time.Time) {
-	dynamic5hPoolExhaustion.note(at)
+// NoteDynamic5hPoolExhausted 记录一笔因号池没有可用账号而失败的 OpenAI 请求；
+// userID 为 0 表示无法识别用户（不计入不同用户数）。
+func NoteDynamic5hPoolExhausted(at time.Time, userID int64) {
+	dynamic5hPoolExhaustion.note(at, userID)
 }
 
 // Dynamic5hPoolExhaustionEvents 返回最近 10 分钟记录到的笔数。
 func Dynamic5hPoolExhaustionEvents(now time.Time) int {
-	return dynamic5hPoolExhaustion.count(now)
+	events, _ := dynamic5hPoolExhaustion.count(now)
+	return events
 }
 
-func (l *dynamic5hExhaustionLog) note(at time.Time) {
+func (l *dynamic5hExhaustionLog) note(at time.Time, userID int64) {
 	l.mu.Lock()
 	defer l.mu.Unlock()
-	l.events = append(l.trimLocked(at), at)
+	l.events = append(l.trimLocked(at), dynamic5hExhaustionEvent{at: at, userID: userID})
 	if len(l.events) > dynamic5hExhaustionMaxEvents {
-		l.events = append([]time.Time(nil), l.events[len(l.events)-dynamic5hExhaustionMaxEvents:]...)
+		l.events = append([]dynamic5hExhaustionEvent(nil), l.events[len(l.events)-dynamic5hExhaustionMaxEvents:]...)
 	}
 }
 
-func (l *dynamic5hExhaustionLog) count(now time.Time) int {
+// count 返回最近 10 分钟的笔数与不同用户数。
+func (l *dynamic5hExhaustionLog) count(now time.Time) (events, users int) {
 	l.mu.Lock()
 	defer l.mu.Unlock()
 	l.events = l.trimLocked(now)
-	return len(l.events)
+	seen := map[int64]struct{}{}
+	for _, event := range l.events {
+		if event.userID > 0 {
+			seen[event.userID] = struct{}{}
+		}
+	}
+	return len(l.events), len(seen)
 }
 
-func (l *dynamic5hExhaustionLog) trimLocked(now time.Time) []time.Time {
+func (l *dynamic5hExhaustionLog) trimLocked(now time.Time) []dynamic5hExhaustionEvent {
 	cutoff := now.Add(-dynamic5hExhaustionWindow)
 	kept := l.events[:0]
-	for _, at := range l.events {
-		if at.After(cutoff) {
-			kept = append(kept, at)
+	for _, event := range l.events {
+		if event.at.After(cutoff) {
+			kept = append(kept, event)
 		}
 	}
 	return kept
@@ -112,12 +130,16 @@ func (s *Dynamic5hPressureService) exhaustionLog() *dynamic5hExhaustionLog {
 	return dynamic5hPoolExhaustion
 }
 
-// dynamic5hPoolSaturated 判断号池是否已塞爆。
-func dynamic5hPoolSaturated(exhaustionEvents, blocked, accounts int) bool {
+// dynamic5hPoolSaturated 判断号池是否已塞爆：至少一半账号暂时无法使用；或最近
+// 10 分钟有多位用户遇到没有可用账号，且号池确实有账号被挡。
+func dynamic5hPoolSaturated(exhaustionEvents, exhaustionUsers, blocked, accounts int) bool {
 	if accounts <= 0 {
 		return false
 	}
-	return exhaustionEvents >= dynamic5hExhaustionMinEvents || (accounts >= 2 && blocked*2 >= accounts)
+	if accounts >= 2 && blocked*2 >= accounts {
+		return true
+	}
+	return blocked > 0 && exhaustionEvents >= dynamic5hExhaustionMinEvents && exhaustionUsers >= dynamic5hExhaustionMinUsers
 }
 
 // dynamic5hSampleWindow 把历史记录换成与 dynamic5hWindowDataForAccount 相同的窗口：
@@ -256,14 +278,14 @@ func dynamic5hCapacityUnits(windows []dynamic5hAccountWindow, now time.Time) flo
 // dynamic5hLimitRatio 计算个人 5 小时上限占周额度的比例：
 // (未来 5 小时号池额度 + 活跃用户最近 5 小时已用) ÷ 活跃用户周额度合计。
 // 活跃用户是最近 5 小时有用量、且未豁免的订阅用户。没有活跃用户时返回 0，
-// 表示沿用固定比例。
-func (s *Dynamic5hPressureService) dynamic5hLimitRatio(ctx context.Context, capacityUSD float64, now time.Time) float64 {
+// 表示沿用固定比例。读取失败时 ok 为 false，由调用方沿用上一次的比例。
+func (s *Dynamic5hPressureService) dynamic5hLimitRatio(ctx context.Context, capacityUSD float64, now time.Time) (ratio float64, ok bool) {
 	if s.quotaRepo == nil || capacityUSD < 0 {
-		return 0
+		return 0, true
 	}
 	userIDs, err := s.quotaRepo.ListSubscription5hUserIDs(ctx, now)
 	if err != nil {
-		return 0
+		return 0, false
 	}
 	policies, err := s.policySnapshot(ctx)
 	if err != nil {
@@ -276,7 +298,7 @@ func (s *Dynamic5hPressureService) dynamic5hLimitRatio(ctx context.Context, capa
 		}
 		quota, err := s.quotaRepo.ReadSubscription5hQuota(ctx, userID, now, 0)
 		if err != nil {
-			return 0
+			return 0, false
 		}
 		if quota.UsageUSD <= 0 || quota.WeeklyLimitUSD <= 0 {
 			continue
@@ -285,13 +307,13 @@ func (s *Dynamic5hPressureService) dynamic5hLimitRatio(ctx context.Context, capa
 		usage += quota.UsageUSD
 	}
 	if weekly <= 0 {
-		return 0
+		return 0, true
 	}
-	ratio := (capacityUSD + usage) / weekly
+	ratio = (capacityUSD + usage) / weekly
 	if math.IsNaN(ratio) || math.IsInf(ratio, 0) {
-		return 0
+		return 0, true
 	}
-	return math.Max(0, math.Min(1, ratio))
+	return math.Max(0, math.Min(1, ratio)), true
 }
 
 // subscription5hLimitUSD 返回个人 5 小时上限：周额度 × 比例，至少保留
