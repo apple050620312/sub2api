@@ -96,7 +96,7 @@ export default {
       saturatedYes: 'Yes ({count} no-account failures in 10m)',
       saturatedNo: 'No',
       reserve: 'Reserved for light users',
-      reserveYes: 'Yes (users above $2 in 5h paused)',
+      reserveYes: 'Yes (users above {share}% of weekly in 5h paused)',
       capacityUsd: '5h pool capacity / per account window',
       limitRatio: 'Peak 5h limit (share of weekly)',
       states: { normal: 'Normal', peak: 'Peak protection' },

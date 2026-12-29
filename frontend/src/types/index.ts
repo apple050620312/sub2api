@@ -2100,8 +2100,10 @@ export interface Dynamic5hPressureStatus {
   usd_per_capacity_unit?: number
   // 尖峰时个人 5 小时上限占周额度的比例；0 表示固定 15%。
   limit_ratio?: number
-  // 号池剩余不到每 5 小时可提供量的 10%，只让最近 5 小时用量低于 $2 的用户继续使用。
+  // 号池剩余不到每 5 小时可提供量的 10%；最近 5 小时用量占周额度比例高于
+  // reserve_usage_share（活跃用户平均）的用户先暂停。
   reserve_active?: boolean
+  reserve_usage_share?: number
 }
 
 // 号池可用量因账号窗口重置而回升后的状态。

@@ -35,11 +35,10 @@ const (
 	// subscription5hFloorUSD 是尖峰时每人至少保留的 5 小时额度（不超过周额度），
 	// 让轻度用户在号池吃紧时仍能少量使用。
 	subscription5hFloorUSD = 1.0
-	// 号池目前可用的剩余量低于每 5 小时可提供量的 dynamic5hReserveShare 时，只让
-	// 最近 5 小时用量低于 subscription5hReserveUSD 的用户继续使用，把最后的额度
-	// 保留给轻度用户，避免所有人一起遇到没有可用账号。
-	dynamic5hReserveShare    = 0.1
-	subscription5hReserveUSD = 2.0
+	// 号池目前可用的剩余量低于每 5 小时可提供量的 dynamic5hReserveShare 时，最近
+	// 5 小时用量占自己周额度的比例高于活跃用户平均的人先暂停，把最后的额度保留给
+	// 用得较少的用户，避免所有人一起遇到没有可用账号。
+	dynamic5hReserveShare = 0.1
 )
 
 // Subscription5hDefaultRatio 与 Subscription5hFloorUSD 供仓库层计算 RecoverAt 时使用，
@@ -298,42 +297,45 @@ func dynamic5hReserveActive(state Dynamic5hPressureState, remainingUnits, poolUn
 // 号池每 5 小时可提供的额度 ÷ 活跃用户周额度合计。
 // 用户最近 5 小时已用的部分会在账号窗口恢复时回到号池，已包含在每 5 小时的
 // 可提供量里，不再另外加上，否则会重复计算、让上限放大。
+// usageShare 是活跃用户最近 5 小时用量合计 ÷ 周额度合计，号池保留时比例高于它的
+// 用户先暂停。
 // 活跃用户是最近 5 小时有用量、且未豁免的订阅用户。没有活跃用户时返回 0，
 // 表示沿用固定比例。读取失败时 ok 为 false，由调用方沿用上一次的比例。
-func (s *Dynamic5hPressureService) dynamic5hLimitRatio(ctx context.Context, capacityUSD float64, now time.Time) (ratio float64, ok bool) {
+func (s *Dynamic5hPressureService) dynamic5hLimitRatio(ctx context.Context, capacityUSD float64, now time.Time) (ratio, usageShare float64, ok bool) {
 	if s.quotaRepo == nil || capacityUSD < 0 {
-		return 0, true
+		return 0, 0, true
 	}
 	userIDs, err := s.quotaRepo.ListSubscription5hUserIDs(ctx, now)
 	if err != nil {
-		return 0, false
+		return 0, 0, false
 	}
 	policies, err := s.policySnapshot(ctx)
 	if err != nil {
 		policies = nil
 	}
-	weekly := 0.0
+	weekly, usage := 0.0, 0.0
 	for _, userID := range userIDs {
 		if policies[userID].Exempt {
 			continue
 		}
 		quota, err := s.quotaRepo.ReadSubscription5hQuota(ctx, userID, now, 0)
 		if err != nil {
-			return 0, false
+			return 0, 0, false
 		}
 		if quota.UsageUSD <= 0 || quota.WeeklyLimitUSD <= 0 {
 			continue
 		}
 		weekly += quota.WeeklyLimitUSD
+		usage += quota.UsageUSD
 	}
 	if weekly <= 0 {
-		return 0, true
+		return 0, 0, true
 	}
-	ratio = capacityUSD / weekly
-	if math.IsNaN(ratio) || math.IsInf(ratio, 0) {
-		return 0, true
+	ratio, usageShare = capacityUSD/weekly, usage/weekly
+	if math.IsNaN(ratio) || math.IsInf(ratio, 0) || math.IsNaN(usageShare) || math.IsInf(usageShare, 0) {
+		return 0, 0, true
 	}
-	return math.Max(0, math.Min(1, ratio)), true
+	return math.Max(0, math.Min(1, ratio)), math.Max(0, usageShare), true
 }
 
 // subscription5hLimitUSD 返回个人 5 小时上限：周额度 × 比例，至少保留

@@ -149,7 +149,7 @@ export default {
     ruleNormal: 'When capacity is available, there is no extra limit; unused account capacity may be temporarily borrowed.',
     rulePeak: 'Peak mode starts when pressure reaches the entry threshold and ends below the exit threshold; it stays on while the pool is saturated. New requests at or above the allowance are limited only during peak mode; outside peak mode there is no extra limit.',
     ruleDynamic: 'During peak mode, the pool capacity per five hours is shared among users active in the last five hours in proportion to their weekly allowances (at least $1 each). Usage is actual billed spending including model prices and billing multipliers.',
-    ruleReserve: 'When less than 10% of the pool capacity per five hours is left, only users who spent under $2 in the last five hours can continue until the next account recovers.',
+    ruleReserve: "When less than 10% of the pool capacity per five hours is left, users whose last-five-hour usage is a larger share of their own weekly allowance than the average are paused until the next account recovers. Shares use each user's weekly allowance, so a higher allowance means the same spending is a smaller share.",
     ruleRecover: 'Only new requests are limited. Successful usage is not clawed back, and the rolling five-hour window recovers over time.',
     exempt: 'Your account is currently exempt from peak enforcement',
     warning: {

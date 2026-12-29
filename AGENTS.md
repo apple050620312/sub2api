@@ -9,7 +9,7 @@
 - 旧的 Discord 重置监测已从产品界面与启动流程移除，历史数据表与旧服务文件只作为数据兼容记录，不要重新接回。用户已于 2026-12-20 要求以 Telegram 频道重新推出自动重置：新版为 `CodexResetWatchService`，读取 `willcodexreset`、`codex_resets`、`aisenteylab`、`codexresetalerts` 四个频道（各 10 分钟一次、彼此错开），至少 2 个频道确认直接用量重置才建立延迟执行、可取消的预约重置（见 `docs/subscription-reset-schedules.md`）；重置卡与预告不触发，判断不使用模型。
 - 号池压力值（`dynamic_5h_pressure.go`）的尖峰状态会启用 5 小时限额。2026-12-21 依用户要求避免额度快恢复前压力虚高：暂时无法使用的账号仍计入容量并在解除时加回、恢复额度依各自时间计入、需求只看目前可用账号；背景每分钟写入 `dynamic_5h_pressure_history`（保留 30 天），服务中心显示可选时间的压力历史图（见 `deploy/SERVICE_CENTER.md`）。
 - 2026-12-29 依用户要求：GPT-6.3 Astra 改回 6.2 的 1/3（启动时 v3 回算，见 `docs/gpt63-astra-recalc.md`）；号池总览的预计恢复列出所有未恢复账号，并新增 5 小时／7 天平均用量历史图（压力历史表的 `pool_5h_used_percent`／`pool_7d_used_percent`）；旧的近 7 天使用额度排行已移除，改为依订阅管理数据的「周额度排行」（`/user/weekly-usage-ranking`）。
-- 2026-12-29 依用户要求改善尖峰机制（见 `deploy/SERVICE_CENTER.md`）：消耗速度改用 `dynamic_5h_account_quota_history`（迁移 257，每分钟记录各账号 5h／7d 用量）的约 30 分钟实测值；号池塞爆（一半账号暂时无法使用；或 10 分钟内至少 2 位用户共 3 笔没有可用账号且有账号被挡）时维持尖峰；尖峰个人 5 小时上限改为依号池未来 5 小时可提供额度按周额度比例分配（保底 $1），取代固定 15%。用户不要每日上限。同日修正：比例改为号池每 5 小时可提供额度 ÷ 活跃用户周额度（旧版把已用与恢复额度相加而重复计算）；号池剩余不到 10% 时只让 5 小时用量低于 $2 的用户继续使用（`reserve_active`）。
+- 2026-12-29 依用户要求改善尖峰机制（见 `deploy/SERVICE_CENTER.md`）：消耗速度改用 `dynamic_5h_account_quota_history`（迁移 257，每分钟记录各账号 5h／7d 用量）的约 30 分钟实测值；号池塞爆（一半账号暂时无法使用；或 10 分钟内至少 2 位用户共 3 笔没有可用账号且有账号被挡）时维持尖峰；尖峰个人 5 小时上限改为依号池未来 5 小时可提供额度按周额度比例分配（保底 $1），取代固定 15%。用户不要每日上限。同日修正：比例改为号池每 5 小时可提供额度 ÷ 活跃用户周额度（旧版把已用与恢复额度相加而重复计算）；号池剩余不到 10% 时，5 小时用量占自己周额度比例高于活跃用户平均的人先暂停（`reserve_active`／`reserve_usage_share`，用户要求用比例、不用固定金额）。
 - `OpenAIQuotaRefreshService` 每分钟以 `/wham/usage`（只读、不耗额度）读取所有启用中的 OpenAI OAuth 账号 5h／7d 用量并写回账号，不要改成 `/responses` 探测请求。
 - 管理员自定义 CSS 使用设置键 `panel_custom_css`，由 `/api/v1/settings/custom.css` 提供给所有面板访客；编辑器位于服务管理的「外观」页，支持多文件、各自启用与排序。
 - 内建 CSS 主题放在 `backend/internal/service/assets/panel-design-theme.css`，根据用户提供的深色与浅色设计稿制作，中文使用 Noto Sans SC，首次提供时默认停用；升级旧单档设置时必须保留原样式。
@@ -35,7 +35,7 @@
 - 服务管理页的订阅管理使用既有 `/admin/subscriptions` API，群组切换使用 `/admin/subscriptions/:id/switch-group`。
 - 部署目标是正式主机的 `/root/sub2api-deploy`（以 `update-ghcr.sh` 指定 Feature Image 的 digest）。用户已于 2026-12-21 授权：推送后 `Feature Image` 建置成功就直接部署，不必等一般 CI、也不必再询问。正式数据库仍只做唯读查询，修改数据或设置前要先确认。
 - 推送前需确认 `git status` 干净、`main` 没有意外重置。
-- 本机只跑关键测试：新增或修改的测试、受影响的测试案例（`go test -run`、相关 Vitest spec）、`go build`／`go vet` 与前端 typecheck。不要在本机等完整测试套件（例如整个 `internal/service` 套件要好几分钟）；推送后交给 GitHub Actions 的 CI 跑完整测试，CI 失败再依失败工作补跑与修正。
+- 本机只跑最关键的测试：这次新增或修改的测试案例（`go test -run '<相关测试>'` 只跑改动的包、单一相关 Vitest spec）。不做完整编译与全面检查（不跑 `go build ./...`、整个包或全部 spec、前端 typecheck／build、golangci-lint），也不要在本机等完整测试套件；推送后交给 GitHub Actions 的 CI 跑完整编译、lint 与测试，CI 失败再依失败工作补跑与修正。（用户 2026-12-29 要求）
 - 推送 `main` 后监看 `Feature Image` workflow，成功即部署并回报；一般 CI 在背景跑，失败时再依失败工作修正并重新部署。
 
 ## 项目规范

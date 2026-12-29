@@ -56,8 +56,10 @@ func (s *Dynamic5hPressureService) subscriptionQuotaUserStatus(ctx context.Conte
 	result.CurrentlyLimited = result.LimitActive && result.UsageUSD >= result.LimitUSD
 	started := s.now().UTC().Add(-dynamic5hWindow)
 	result.WindowStartedAt, result.RecoverAt = &started, quota.RecoverAt
-	if result.LimitActive && !result.CurrentlyLimited && pressure.ReserveActive && result.UsageUSD >= subscription5hReserveUSD {
-		// 号池快见底：保留给轻度用户，下一个账号恢复后解除。
+	if result.LimitActive && !result.CurrentlyLimited && pressure.ReserveActive && pressure.ReserveUsageShare > 0 &&
+		quota.WeeklyLimitUSD > 0 && result.UsageUSD/quota.WeeklyLimitUSD > pressure.ReserveUsageShare {
+		// 号池快见底：用量占自己周额度比例高于平均的用户先暂停，下一个账号恢复后解除。
+		// 比例以周额度为基准，贡献较多账号、周额度较高的用户同样金额占比较低。
 		result.CurrentlyLimited, result.ReserveLimited = true, true
 		if pressure.NextResetAt != nil {
 			result.RecoverAt = pressure.NextResetAt

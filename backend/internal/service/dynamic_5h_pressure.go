@@ -74,9 +74,10 @@ type Dynamic5hPressureStatus struct {
 	// LimitRatioAt 是比例最后一次成功计算的时间。
 	LimitRatio   float64    `json:"limit_ratio"`
 	LimitRatioAt *time.Time `json:"limit_ratio_at,omitempty"`
-	// ReserveActive 表示号池目前可用的剩余量低于每 5 小时可提供量的 10%，只让最近
-	// 5 小时用量低于保留门槛的用户继续使用。
-	ReserveActive bool `json:"reserve_active"`
+	// ReserveActive 表示号池目前可用的剩余量低于每 5 小时可提供量的 10%。此时最近
+	// 5 小时用量占自己周额度的比例高于 ReserveUsageShare（活跃用户平均）的用户先暂停。
+	ReserveActive     bool    `json:"reserve_active"`
+	ReserveUsageShare float64 `json:"reserve_usage_share"`
 }
 
 type Dynamic5hUserStatus struct {
@@ -507,13 +508,14 @@ func (s *Dynamic5hPressureService) Refresh(ctx context.Context) (Dynamic5hPressu
 	usdPerUnit := s.dynamic5hUSDPerUnit(signalCtx, windows, now)
 	poolUnits := dynamic5hPoolUnitsPerWindow(windows, now)
 	capacityUSD := poolUnits * usdPerUnit
-	limitRatio, ok := s.dynamic5hLimitRatio(signalCtx, capacityUSD, now)
+	limitRatio, usageShare, ok := s.dynamic5hLimitRatio(signalCtx, capacityUSD, now)
 	limitRatioAt := &now
 	if !ok {
-		// 读取失败时短时间沿用上一次的比例；太久没有成功计算就退回固定 15%。
-		limitRatio, limitRatioAt = 0, nil
+		// 读取失败时短时间沿用上一次的比例；太久没有成功计算就退回固定 15%，
+		// 也不依比例暂停任何人。
+		limitRatio, usageShare, limitRatioAt = 0, 0, nil
 		if previous.LimitRatioAt != nil && now.Sub(*previous.LimitRatioAt) <= dynamic5hLimitRatioMaxAge {
-			limitRatio, limitRatioAt = previous.LimitRatio, previous.LimitRatioAt
+			limitRatio, usageShare, limitRatioAt = previous.LimitRatio, previous.ReserveUsageShare, previous.LimitRatioAt
 		}
 	}
 	status := Dynamic5hPressureStatus{
@@ -528,7 +530,7 @@ func (s *Dynamic5hPressureService) Refresh(ctx context.Context) (Dynamic5hPressu
 		BurnMeasured: measuredRates != nil, Saturated: saturated, ExhaustionEvents: exhaustionEvents,
 		CapacityUSD: capacityUSD, USDPerCapacityUnit: usdPerUnit,
 		LimitRatio: limitRatio, LimitRatioAt: limitRatioAt,
-		ReserveActive: dynamic5hReserveActive(state, remaining, poolUnits),
+		ReserveActive: dynamic5hReserveActive(state, remaining, poolUnits), ReserveUsageShare: usageShare,
 	}
 	s.storeStatus(ctx, status)
 	return status, nil

@@ -96,7 +96,7 @@ export default {
       saturatedYes: '是（近 10 分钟 {count} 笔没有可用账号）',
       saturatedNo: '否',
       reserve: '保留给轻度用户',
-      reserveYes: '是（5h 用量 $2 以上的用户暂停）',
+      reserveYes: '是（5h 用量超过周额度 {share}% 的用户暂停）',
       capacityUsd: '每 5h 可提供额度 / 每账号窗口',
       limitRatio: '尖峰个人 5h 上限（占周额度）',
       states: { normal: '正常', peak: '高峰保护' },

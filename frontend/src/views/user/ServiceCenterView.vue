@@ -558,7 +558,7 @@ const pressureMetrics = computed(() => {
     { label: '计入 / 暂时无法使用 / 排除账号', value: `${pressure.account_count} / ${pressure.blocked_account_count ?? 0} / ${pressure.excluded_account_count}` },
     { label: '最近窗口恢复时间', value: pressure.next_reset_at ? formatTime(pressure.next_reset_at) : '-' },
     { label: '号池塞爆', value: available ? (pressure.saturated ? `是（近 10 分钟 ${pressure.exhaustion_events ?? 0} 笔没有可用账号）` : '否') : '-' },
-    { label: '保留给轻度用户', value: available ? (pressure.reserve_active ? '是（号池剩余不到 10%，最近 5 小时用量 $2 以上的用户暂停）' : '否') : '-' },
+    { label: '保留给轻度用户', value: available ? (pressure.reserve_active ? `是（号池剩余不到 10%，5 小时用量超过周额度 ${formatPercent((pressure.reserve_usage_share ?? 0) * 100)} 的用户暂停）` : '否') : '-' },
     { label: '号池每五小时可提供额度', value: available && pressure.capacity_usd !== undefined ? `$${pressure.capacity_usd.toFixed(2)}（每个账号窗口约 $${(pressure.usd_per_capacity_unit ?? 0).toFixed(2)}）` : '-' },
     { label: '尖峰时个人五小时上限', value: available ? (pressure.limit_ratio ? `周额度的 ${formatPercent(pressure.limit_ratio * 100)}` : '周额度的 15%') : '-' },
   ]

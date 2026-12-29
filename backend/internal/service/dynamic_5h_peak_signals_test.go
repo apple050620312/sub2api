@@ -165,16 +165,18 @@ func TestDynamic5hRefreshReusesLimitRatioOnlyBriefly(t *testing.T) {
 	svc.accountRepo = &dynamic5hPublicAccountRepository{accounts: []Account{dynamic5hTestAccount(1, now, 5, 4*time.Hour)}}
 	svc.quotaRepo = &subscription5hTestRepository{err: errors.New("db down")}
 	recent := now.Add(-time.Minute)
-	svc.storeStatus(ctx, Dynamic5hPressureStatus{Enabled: true, DataAvailable: true, State: Dynamic5hPressureNormal, EvaluatedAt: recent, LimitRatio: 0.4, LimitRatioAt: &recent})
+	svc.storeStatus(ctx, Dynamic5hPressureStatus{Enabled: true, DataAvailable: true, State: Dynamic5hPressureNormal, EvaluatedAt: recent, LimitRatio: 0.4, ReserveUsageShare: 0.12, LimitRatioAt: &recent})
 	status, err := svc.Refresh(ctx)
 	require.NoError(t, err)
 	require.Equal(t, 0.4, status.LimitRatio, "a recent ratio survives a failed read")
+	require.Equal(t, 0.12, status.ReserveUsageShare, "the average share is reused with the ratio")
 
 	stale := now.Add(-dynamic5hLimitRatioMaxAge - time.Minute)
 	svc.storeStatus(ctx, Dynamic5hPressureStatus{Enabled: true, DataAvailable: true, State: Dynamic5hPressureNormal, EvaluatedAt: recent, LimitRatio: 0.9, LimitRatioAt: &stale})
 	status, err = svc.Refresh(ctx)
 	require.NoError(t, err)
 	require.Zero(t, status.LimitRatio, "a stale ratio falls back to the fixed 15%")
+	require.Zero(t, status.ReserveUsageShare)
 	require.Nil(t, status.LimitRatioAt)
 }
 
@@ -221,23 +223,25 @@ func TestDynamic5hLimitRatioSharesCapacityByWeeklyLimit(t *testing.T) {
 		4: {WeeklyLimitUSD: 150, UsageUSD: 90}, // 豁免
 	}}
 	svc.policyRepo = &dynamic5hSnapshotRepository{policies: map[int64]Dynamic5hUserPolicy{4: {Exempt: true}}}
-	ratio, ok := svc.dynamic5hLimitRatio(ctx, 30, now)
+	ratio, share, ok := svc.dynamic5hLimitRatio(ctx, 30, now)
 	require.True(t, ok)
+	require.InDelta(t, 0.2, share, 1e-9, "active users used $30 of $150 weekly in the last 5h")
 	// 号池每 5 小时可提供 $30，依周额度分给活跃用户。最近 5 小时已用的部分
 	// 会在窗口恢复时回到号池，不能再加进容量，否则上限会被重复放大。
 	require.InDelta(t, 0.2, ratio, 1e-9, "$30 per window / $150 weekly")
 	require.InDelta(t, 10.0, subscription5hLimitUSD(50, ratio), 1e-9)
 	require.InDelta(t, 20.0, subscription5hLimitUSD(100, ratio), 1e-9)
-	ratio, _ = svc.dynamic5hLimitRatio(ctx, 10_000, now)
+	ratio, _, _ = svc.dynamic5hLimitRatio(ctx, 10_000, now)
 	require.Equal(t, 1.0, ratio, "the ratio never exceeds the weekly limit")
 
 	svc.quotaRepo = &subscription5hTestRepository{quotas: map[int64]Subscription5hQuota{1: {WeeklyLimitUSD: 50}}}
-	ratio, ok = svc.dynamic5hLimitRatio(ctx, 30, now)
+	ratio, share, ok = svc.dynamic5hLimitRatio(ctx, 30, now)
 	require.True(t, ok)
 	require.Zero(t, ratio, "no active user keeps the fixed ratio")
+	require.Zero(t, share)
 
 	svc.quotaRepo = &subscription5hTestRepository{quotas: map[int64]Subscription5hQuota{1: {WeeklyLimitUSD: 50, UsageUSD: 5}}, err: errors.New("db down")}
-	_, ok = svc.dynamic5hLimitRatio(ctx, 30, now)
+	_, _, ok = svc.dynamic5hLimitRatio(ctx, 30, now)
 	require.False(t, ok, "read failures keep the previous ratio instead of falling back to 15%")
 }
 
@@ -264,16 +268,21 @@ func TestDynamic5hSubscriptionUsesAdaptiveLimitInPeak(t *testing.T) {
 func TestDynamic5hReserveKeepsPoolForLightUsers(t *testing.T) {
 	now := time.Date(2026, 12, 29, 12, 0, 0, 0, time.UTC)
 	svc, ctx := newDynamic5hTestService(t, now)
+	// 活跃用户最近 5 小时平均用掉周额度的 10%。比例看自己的周额度：贡献较多账号、
+	// 周额度较高的用户，同样的金额占比较低。
 	svc.quotaRepo = &subscription5hTestRepository{quotas: map[int64]Subscription5hQuota{
-		7: {WeeklyLimitUSD: 150, UsageUSD: 5},  // 仍在个人上限内，但已超过保留门槛
-		8: {WeeklyLimitUSD: 50, UsageUSD: 1.5}, // 轻度用户
+		7:  {WeeklyLimitUSD: 50, UsageUSD: 6},   // 12%：高于平均，仍在个人上限内也先暂停
+		8:  {WeeklyLimitUSD: 50, UsageUSD: 4},   // 8%：低于平均
+		9:  {WeeklyLimitUSD: 150, UsageUSD: 12}, // 用得比 7 多，但只占周额度 8%
+		10: {WeeklyLimitUSD: 50, UsageUSD: 5},   // 刚好等于平均：可继续
 	}}
 	nextReset := now.Add(20 * time.Minute)
-	svc.storeStatus(ctx, Dynamic5hPressureStatus{Enabled: true, DataAvailable: true, State: Dynamic5hPressurePeak, PeakActive: true, EvaluatedAt: now, LimitRatio: 0.2, ReserveActive: true, NextResetAt: &nextReset})
+	reserved := Dynamic5hPressureStatus{Enabled: true, DataAvailable: true, State: Dynamic5hPressurePeak, PeakActive: true, EvaluatedAt: now, LimitRatio: 0.2, ReserveActive: true, ReserveUsageShare: 0.1, NextResetAt: &nextReset}
+	svc.storeStatus(ctx, reserved)
 
 	heavy, err := svc.subscriptionQuotaUserStatus(ctx, 7)
 	require.NoError(t, err)
-	require.InDelta(t, 30.0, heavy.LimitUSD, 1e-9)
+	require.InDelta(t, 10.0, heavy.LimitUSD, 1e-9)
 	require.True(t, heavy.CurrentlyLimited)
 	require.True(t, heavy.ReserveLimited)
 	require.True(t, heavy.RecoverAt.Equal(nextReset), "the reserve lifts when the next account recovers")
@@ -281,11 +290,19 @@ func TestDynamic5hReserveKeepsPoolForLightUsers(t *testing.T) {
 	require.ErrorIs(t, err, ErrDynamic5hPressureLimitExceeded, "gateway handling stays the same")
 	require.Contains(t, err.Error(), "保留")
 
-	light, err := svc.subscriptionQuotaUserStatus(ctx, 8)
-	require.NoError(t, err)
-	require.False(t, light.CurrentlyLimited)
-	require.NoError(t, svc.CheckUser(ctx, 8))
+	for _, userID := range []int64{8, 9, 10} {
+		light, err := svc.subscriptionQuotaUserStatus(ctx, userID)
+		require.NoError(t, err)
+		require.False(t, light.CurrentlyLimited, userID)
+		require.NoError(t, svc.CheckUser(ctx, userID))
+	}
 
+	noShare := reserved
+	noShare.ReserveUsageShare = 0
+	svc.storeStatus(ctx, noShare)
+	require.NoError(t, svc.CheckUser(ctx, 7), "without an average share nobody is reserved out")
+
+	svc.storeStatus(ctx, reserved)
 	svc.policyRepo = &dynamic5hSnapshotRepository{policies: map[int64]Dynamic5hUserPolicy{7: {Exempt: true}}}
 	require.NoError(t, svc.CheckUser(ctx, 7), "exempt users are never reserved out")
 }
