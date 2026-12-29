@@ -29,20 +29,27 @@ const (
 	telegramForwardLockKey   = "jobs:telegram-discord-forward"
 	telegramForwardCycle     = time.Minute
 	telegramForwardTimeout   = 2 * time.Minute
-	telegramForwardChunkSize = 1750 // UTF-16 code units, leaving room for the source link.
+	telegramForwardChunkSize = 4000 // UTF-16 code units; Discord embed descriptions allow 4096 characters.
+	// Discord message content allows 2000 characters.
+	telegramForwardMaxMessageContent = 2000
+	telegramForwardEmbedColor        = 0x229ED9
 )
 
 var (
-	errTelegramForwardConfig = infraerrors.BadRequest("TELEGRAM_FORWARD_INVALID", "请设置有效的 Telegram 频道与 Discord Webhook")
-	discordWebhookPath       = regexp.MustCompile(`^/api(?:/v[0-9]+)?/webhooks/[0-9]+/[A-Za-z0-9._-]+$`)
+	errTelegramForwardConfig         = infraerrors.BadRequest("TELEGRAM_FORWARD_INVALID", "请设置有效的 Telegram 频道与 Discord Webhook")
+	errTelegramForwardMessageContent = infraerrors.BadRequest("TELEGRAM_FORWARD_MESSAGE_TOO_LONG", "纯文字消息最多 2000 个字符")
+	discordWebhookPath               = regexp.MustCompile(`^/api(?:/v[0-9]+)?/webhooks/[0-9]+/[A-Za-z0-9._-]+$`)
 )
 
 type TelegramDiscordForwardConfig struct {
-	Enabled      bool                 `json:"enabled"`
-	Channels     []string             `json:"channels"`
-	WebhookURL   string               `json:"webhook_url,omitempty"`
-	StartedAt    time.Time            `json:"started_at,omitempty"`
-	ChannelSince map[string]time.Time `json:"channel_since,omitempty"`
+	Enabled    bool     `json:"enabled"`
+	Channels   []string `json:"channels"`
+	WebhookURL string   `json:"webhook_url,omitempty"`
+	// MessageContent is plain text sent with the first embed of each post,
+	// for example a role mention such as <@&123>.
+	MessageContent string               `json:"message_content,omitempty"`
+	StartedAt      time.Time            `json:"started_at,omitempty"`
+	ChannelSince   map[string]time.Time `json:"channel_since,omitempty"`
 }
 
 type TelegramDiscordForwardInput struct {
@@ -50,6 +57,8 @@ type TelegramDiscordForwardInput struct {
 	Channels     []string `json:"channels"`
 	WebhookURL   string   `json:"webhook_url"`
 	ClearWebhook bool     `json:"clear_webhook"`
+	// MessageContent replaces the saved plain message; empty clears it.
+	MessageContent string `json:"message_content"`
 }
 
 type TelegramDiscordForwardChannel struct {
@@ -61,9 +70,10 @@ type TelegramDiscordForwardChannel struct {
 }
 
 type telegramForwardPending struct {
-	PostID   int64    `json:"post_id"`
-	Chunks   []string `json:"chunks"`
-	NextPart int      `json:"next_part"`
+	PostID   int64     `json:"post_id"`
+	PostedAt time.Time `json:"posted_at,omitempty"`
+	Chunks   []string  `json:"chunks"`
+	NextPart int       `json:"next_part"`
 }
 
 type telegramDiscordForwardState struct {
@@ -72,10 +82,11 @@ type telegramDiscordForwardState struct {
 }
 
 type TelegramDiscordForwardOverview struct {
-	Enabled    bool                                     `json:"enabled"`
-	Channels   []string                                 `json:"channels"`
-	HasWebhook bool                                     `json:"has_webhook"`
-	Status     map[string]TelegramDiscordForwardChannel `json:"status"`
+	Enabled        bool                                     `json:"enabled"`
+	Channels       []string                                 `json:"channels"`
+	HasWebhook     bool                                     `json:"has_webhook"`
+	MessageContent string                                   `json:"message_content"`
+	Status         map[string]TelegramDiscordForwardChannel `json:"status"`
 }
 
 type telegramForwardReader interface {
@@ -270,7 +281,7 @@ func (s *TelegramDiscordForwardService) GetOverview(ctx context.Context) (*Teleg
 		entry.Pending = nil
 		status[channel] = entry
 	}
-	return &TelegramDiscordForwardOverview{Enabled: cfg.Enabled, Channels: cfg.Channels, HasWebhook: cfg.WebhookURL != "", Status: status}, nil
+	return &TelegramDiscordForwardOverview{Enabled: cfg.Enabled, Channels: cfg.Channels, HasWebhook: cfg.WebhookURL != "", MessageContent: cfg.MessageContent, Status: status}, nil
 }
 
 func (s *TelegramDiscordForwardService) UpdateConfig(ctx context.Context, input TelegramDiscordForwardInput) (*TelegramDiscordForwardOverview, error) {
@@ -311,6 +322,10 @@ func (s *TelegramDiscordForwardService) UpdateConfig(ctx context.Context, input 
 	if webhook != "" && !validDiscordWebhook(webhook) {
 		return nil, errTelegramForwardConfig
 	}
+	messageContent := strings.TrimSpace(input.MessageContent)
+	if len([]rune(messageContent)) > telegramForwardMaxMessageContent {
+		return nil, errTelegramForwardMessageContent
+	}
 	if input.Enabled && webhook == "" {
 		return nil, errTelegramForwardConfig
 	}
@@ -335,7 +350,7 @@ func (s *TelegramDiscordForwardService) UpdateConfig(ctx context.Context, input 
 	if input.Enabled && !cfg.Enabled {
 		cfg.StartedAt = now
 	}
-	cfg.Enabled, cfg.Channels, cfg.WebhookURL = input.Enabled, channels, webhook
+	cfg.Enabled, cfg.Channels, cfg.WebhookURL, cfg.MessageContent = input.Enabled, channels, webhook, messageContent
 	raw, err := json.Marshal(cfg)
 	if err != nil {
 		return nil, err
@@ -448,7 +463,7 @@ func (s *TelegramDiscordForwardService) forwardChannel(ctx context.Context, cfg 
 		} else {
 			translated = "（此貼文沒有文字，請開啟原文查看。）"
 		}
-		entry.Pending = &telegramForwardPending{PostID: post.ID, Chunks: splitTelegramForwardText(translated)}
+		entry.Pending = &telegramForwardPending{PostID: post.ID, PostedAt: post.PostedAt, Chunks: splitTelegramForwardText(translated)}
 		state.Channels[channel] = *entry
 		if err := s.saveState(ctx, *state); err != nil {
 			// No message was sent yet. Do not persist this transient in-memory
@@ -515,8 +530,7 @@ func (s *TelegramDiscordForwardService) deliverPending(ctx context.Context, cfg 
 		return errors.New("转发进度无效")
 	}
 	for pending.NextPart < len(pending.Chunks) {
-		content := fmt.Sprintf("**@%s**\n%s\nhttps://t.me/%s/%d", channel, pending.Chunks[pending.NextPart], channel, pending.PostID)
-		payload, err := json.Marshal(map[string]any{"content": content, "allowed_mentions": map[string]any{"parse": []string{}}})
+		payload, err := json.Marshal(telegramForwardPayload(cfg, channel, pending))
 		if err != nil {
 			return err
 		}
@@ -544,6 +558,30 @@ func (s *TelegramDiscordForwardService) deliverPending(ctx context.Context, cfg 
 	entry.Pending = nil
 	state.Channels[channel] = *entry
 	return s.saveState(ctx, *state)
+}
+
+// telegramForwardPayload puts the translated post in an embed. The configured
+// plain message goes with the first part only, so a role mention pings once
+// per post; text inside embeds never triggers Discord mentions.
+func telegramForwardPayload(cfg TelegramDiscordForwardConfig, channel string, pending *telegramForwardPending) map[string]any {
+	embed := map[string]any{
+		"title":       "@" + channel,
+		"url":         fmt.Sprintf("https://t.me/%s/%d", channel, pending.PostID),
+		"description": pending.Chunks[pending.NextPart],
+		"color":       telegramForwardEmbedColor,
+	}
+	if len(pending.Chunks) > 1 {
+		embed["footer"] = map[string]any{"text": fmt.Sprintf("第 %d/%d 段", pending.NextPart+1, len(pending.Chunks))}
+	}
+	if !pending.PostedAt.IsZero() {
+		embed["timestamp"] = pending.PostedAt.UTC().Format(time.RFC3339)
+	}
+	payload := map[string]any{"embeds": []any{embed}, "allowed_mentions": map[string]any{"parse": []string{}}}
+	if pending.NextPart == 0 && cfg.MessageContent != "" {
+		payload["content"] = cfg.MessageContent
+		payload["allowed_mentions"] = map[string]any{"parse": []string{"roles", "users", "everyone"}}
+	}
+	return payload
 }
 
 func (s *TelegramDiscordForwardService) translate(ctx context.Context, text string) (string, error) {

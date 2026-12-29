@@ -365,6 +365,7 @@ export interface TelegramDiscordForwardOverview {
   enabled: boolean
   channels: string[]
   has_webhook: boolean
+  message_content: string
   status: Record<string, { last_post_id: number; initialized: boolean; last_checked_at?: string; last_error: string }>
 }
 
@@ -373,6 +374,7 @@ export interface TelegramDiscordForwardInput {
   channels: string[]
   webhook_url: string
   clear_webhook: boolean
+  message_content: string
 }
 
 export async function getTelegramDiscordForward(): Promise<TelegramDiscordForwardOverview> {

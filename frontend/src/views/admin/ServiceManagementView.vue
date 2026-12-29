@@ -161,6 +161,7 @@
             <Input id="telegram-forward-channels" v-model="telegramForwardChannels" :label="t('serviceCenter.telegramForward.channels')" :hint="t('serviceCenter.telegramForward.channelsHint')" />
             <Input id="telegram-forward-webhook" v-model="telegramForward.webhook_url" type="password" autocomplete="new-password" :label="t('serviceCenter.telegramForward.webhook')" :placeholder="telegramForwardHasWebhook ? t('serviceCenter.telegramForward.webhookSaved') : 'https://discord.com/api/webhooks/…'" />
             <label v-if="telegramForwardHasWebhook" class="flex items-center gap-2 text-sm"><input v-model="telegramForward.clear_webhook" type="checkbox" />{{ t('serviceCenter.telegramForward.clearWebhook') }}</label>
+            <TextArea id="telegram-forward-message" v-model="telegramForward.message_content" :label="t('serviceCenter.telegramForward.messageContent')" :hint="t('serviceCenter.telegramForward.messageContentHint')" :rows="2" placeholder="<@&123456789012345678>" />
             <p v-if="telegramForwardError" role="alert" class="text-sm text-red-600 dark:text-red-400">{{ telegramForwardError }}</p>
             <ul v-if="telegramForwardStatus" class="space-y-1 text-xs text-gray-500"><li v-for="channel in telegramForwardSavedChannels" :key="channel"><span class="font-medium">@{{ channel }}</span><span v-if="telegramForwardStatus[channel]?.last_checked_at"> · {{ t('serviceCenter.telegramForward.lastChecked', { time: formatDateTimeToMinute(telegramForwardStatus[channel].last_checked_at!), id: telegramForwardStatus[channel].last_post_id }) }}</span><span v-if="telegramForwardStatus[channel]?.last_error" class="block break-words text-red-600">{{ telegramForwardStatus[channel].last_error }}</span></li></ul>
             <div class="flex justify-end"><button type="submit" class="btn btn-primary" :disabled="telegramForwardSaving || !telegramForwardLoaded">{{ t('serviceCenter.telegramForward.save') }}</button></div>
@@ -267,7 +268,7 @@ const availableTabs: Tab[] = ['usage', 'accounts', 'discord', 'onboarding', 'sub
 const showResetScheduleDialog = ref(false)
 const showResetWatchDialog = ref(false)
 const showTelegramForward = ref(false)
-const telegramForward = reactive({ enabled: false, webhook_url: '', clear_webhook: false })
+const telegramForward = reactive({ enabled: false, webhook_url: '', clear_webhook: false, message_content: '' })
 const telegramForwardChannels = ref('')
 const telegramForwardSavedChannels = ref<string[]>([])
 const telegramForwardHasWebhook = ref(false)
@@ -276,7 +277,7 @@ const telegramForwardSaving = ref(false)
 const telegramForwardLoaded = ref(false)
 const telegramForwardError = ref('')
 function applyTelegramForward(data: Awaited<ReturnType<typeof subscriptionsAPI.getTelegramDiscordForward>>) {
-  Object.assign(telegramForward, { enabled: data.enabled, webhook_url: '', clear_webhook: false })
+  Object.assign(telegramForward, { enabled: data.enabled, webhook_url: '', clear_webhook: false, message_content: data.message_content ?? '' })
   telegramForwardChannels.value = data.channels.join(', ')
   telegramForwardSavedChannels.value = data.channels
   telegramForwardHasWebhook.value = data.has_webhook

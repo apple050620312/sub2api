@@ -42,7 +42,11 @@
 
 每个频道约每分钟检查一次，只转发启用或加入频道后发布的新贴文。贴文传至 Google 翻译并自动侦测来源语言，目标语言为繁体中文。翻译服务连线失败或被限流时，系统会标明翻译不可用并转发原文，避免漏掉通知。
 
-Webhook 仅接受 Discord 官方 HTTPS Webhook 网址，保存后界面不会再次显示网址。消息附原始 Telegram 链接，不允许触发 Discord mention。纯媒体贴文会传送原文链接。长文字会分段，转发失败时保留进度，下次检查重试；已成功传送的分段会记录进度。若 Discord 接收成功后连线中断或进度保存失败，重试仍可能重复发送该分段。
+Webhook 仅接受 Discord 官方 HTTPS Webhook 网址，保存后界面不会再次显示网址。翻译内容放在 embed 内：标题为来源频道并链接到原始 Telegram 贴文，附贴文时间，分段时页脚标示第几段。纯媒体贴文会传送原文链接。
+
+「纯文字消息」为可选设置（最多 2000 字），会以一般消息内容随每则贴文的第一段 embed 一起发送，可用来 mention 身份组（例如 `<@&身份组 ID>`）；后续分段不再附带，避免重复通知。设置了纯文字消息时允许其中的身份组、用户与 @everyone mention；留空则不发送，也不会触发任何 mention。embed 内的翻译文字不会触发 mention。
+
+长文字每段最多约 4000 字，转发失败时保留进度，下次检查重试；已成功传送的分段会记录进度。若 Discord 接收成功后连线中断或进度保存失败，重试仍可能重复发送该分段。
 
 读取依赖 Telegram 公开网页，支持可公开读取的频道或贴文，不支持需要登录的私人频道。关闭公开预览的频道须逐个读取贴文；新加入且没有已知进度的频道会先扫描历史编号，需较长时间追上最新消息。每次逐篇扫描 30 个编号，若连续 30 个编号都无法读取，无法判断更后面的贴文。重新启用、变更频道或首次启用只转发新的贴文，已等待重试的消息除外。
 
@@ -58,7 +62,7 @@ Webhook 仅接受 Discord 官方 HTTPS Webhook 网址，保存后界面不会再
 | GET | `/api/v1/admin/subscriptions/reset-watch` | 取得自动同步设置（`config`）与读取状态（`state`） |
 | PUT | `/api/v1/admin/subscriptions/reset-watch` | 更新设置，body：`{"enabled":true,"channels":["willcodexreset","codex_resets","aisenteylab","codexresetalerts"],"min_confirmations":2,"delay_minutes":15,"reset_daily":true,"reset_weekly":true,"reset_monthly":true}` |
 | GET | `/api/v1/admin/subscriptions/telegram-discord-forward` | 取得转发设置与频道状态，不返回 Webhook 网址 |
-| PUT | `/api/v1/admin/subscriptions/telegram-discord-forward` | 更新 `enabled`、`channels`、`webhook_url`、`clear_webhook`；空网址保留既有值 |
+| PUT | `/api/v1/admin/subscriptions/telegram-discord-forward` | 更新 `enabled`、`channels`、`webhook_url`、`clear_webhook`、`message_content`；空网址保留既有值，`message_content` 为空则清除 |
 
 返回栏位：`id`、`run_at`、`reset_daily`、`reset_weekly`、`reset_monthly`、`status`（`pending`／`running`／`completed`／`failed`／`canceled`）、`affected_count`、`failed_count`、`error_message`、`created_by`、`created_by_email`、`source`（自动建立时才有值）、`created_at`、`started_at`、`finished_at`。
 

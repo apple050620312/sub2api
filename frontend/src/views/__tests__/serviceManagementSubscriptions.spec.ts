@@ -31,8 +31,8 @@ beforeEach(() => {
   api.list.mockResolvedValue({ items: rows, total: 1 })
   api.groups.mockResolvedValue(groups)
   api.conflicts.mockResolvedValue([])
-  api.getForward.mockResolvedValue({ enabled: false, channels: ['codex_resets'], has_webhook: false, status: {} })
-  api.saveForward.mockResolvedValue({ enabled: true, channels: ['codex_resets'], has_webhook: true, status: {} })
+  api.getForward.mockResolvedValue({ enabled: false, channels: ['codex_resets'], has_webhook: false, message_content: '<@&1>', status: {} })
+  api.saveForward.mockResolvedValue({ enabled: true, channels: ['codex_resets'], has_webhook: true, message_content: '<@&42>', status: {} })
 })
 
 describe('service management subscriptions', () => {
@@ -43,9 +43,11 @@ describe('service management subscriptions', () => {
     await flushPromises()
     await wrapper.get('#telegram-forward-enabled').trigger('click')
     await wrapper.get('#telegram-forward-webhook').setValue('https://discord.com/api/webhooks/123/token')
+    expect((wrapper.get('#telegram-forward-message').element as HTMLTextAreaElement).value).toBe('<@&1>')
+    await wrapper.get('#telegram-forward-message').setValue('<@&42>')
     await wrapper.get('[data-test="telegram-forward-form"]').trigger('submit')
     await flushPromises()
-    expect(api.saveForward).toHaveBeenCalledWith({ enabled: true, channels: ['codex_resets'], webhook_url: 'https://discord.com/api/webhooks/123/token', clear_webhook: false })
+    expect(api.saveForward).toHaveBeenCalledWith({ enabled: true, channels: ['codex_resets'], webhook_url: 'https://discord.com/api/webhooks/123/token', clear_webhook: false, message_content: '<@&42>' })
     expect((wrapper.get('#telegram-forward-webhook').element as HTMLInputElement).value).toBe('')
     expect(api.success).toHaveBeenCalledWith('serviceCenter.telegramForward.saved')
     wrapper.unmount()
