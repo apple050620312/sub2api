@@ -32,7 +32,7 @@
               <UsageProgressBar :label="t('dynamic5h.usage')" :utilization="status.usage_percent" color="emerald" label-width="auto" size="large" />
             </div>
             <p class="mt-3 text-sm text-gray-600 dark:text-gray-300">{{ money(status.usage_usd) }} / {{ money(status.limit_usd) }} · {{ t('dynamic5h.weeklyAllowance', { value: money(status.seven_day_limit_usd) }) }}</p>
-            <p class="mt-3 text-sm font-medium" :class="warningClass">{{ t(`dynamic5h.warning.${status.warning_level || 'normal'}`) }}</p>
+            <p class="mt-3 text-sm font-medium" :class="warningClass">{{ status.reserve_limited ? t('dynamic5h.reserveLimited') : t(`dynamic5h.warning.${status.warning_level || 'normal'}`) }}</p>
             <div class="mt-8 grid gap-5 sm:grid-cols-2">
               <div class="rounded-lg bg-gray-50 p-5 dark:bg-dark-700/50">
                 <p class="text-xs text-gray-500 dark:text-gray-400">{{ t('dynamic5h.remaining') }}</p>
@@ -53,6 +53,7 @@
               <li>{{ t('dynamic5h.ruleNormal') }}</li>
               <li>{{ t('dynamic5h.rulePeak') }}</li>
               <li>{{ t('dynamic5h.ruleDynamic') }}</li>
+              <li>{{ t('dynamic5h.ruleReserve') }}</li>
               <li>{{ t('dynamic5h.ruleRecover') }}</li>
             </ul>
           </section>
@@ -557,7 +558,8 @@ const pressureMetrics = computed(() => {
     { label: '计入 / 暂时无法使用 / 排除账号', value: `${pressure.account_count} / ${pressure.blocked_account_count ?? 0} / ${pressure.excluded_account_count}` },
     { label: '最近窗口恢复时间', value: pressure.next_reset_at ? formatTime(pressure.next_reset_at) : '-' },
     { label: '号池塞爆', value: available ? (pressure.saturated ? `是（近 10 分钟 ${pressure.exhaustion_events ?? 0} 笔没有可用账号）` : '否') : '-' },
-    { label: '未来五小时可提供额度', value: available && pressure.capacity_usd !== undefined ? `$${pressure.capacity_usd.toFixed(2)}（每个账号窗口约 $${(pressure.usd_per_capacity_unit ?? 0).toFixed(2)}）` : '-' },
+    { label: '保留给轻度用户', value: available ? (pressure.reserve_active ? '是（号池剩余不到 10%，最近 5 小时用量 $2 以上的用户暂停）' : '否') : '-' },
+    { label: '号池每五小时可提供额度', value: available && pressure.capacity_usd !== undefined ? `$${pressure.capacity_usd.toFixed(2)}（每个账号窗口约 $${(pressure.usd_per_capacity_unit ?? 0).toFixed(2)}）` : '-' },
     { label: '尖峰时个人五小时上限', value: available ? (pressure.limit_ratio ? `周额度的 ${formatPercent(pressure.limit_ratio * 100)}` : '周额度的 15%') : '-' },
   ]
 })

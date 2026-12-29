@@ -35,6 +35,11 @@ const (
 	// subscription5hFloorUSD 是尖峰时每人至少保留的 5 小时额度（不超过周额度），
 	// 让轻度用户在号池吃紧时仍能少量使用。
 	subscription5hFloorUSD = 1.0
+	// 号池目前可用的剩余量低于每 5 小时可提供量的 dynamic5hReserveShare 时，只让
+	// 最近 5 小时用量低于 subscription5hReserveUSD 的用户继续使用，把最后的额度
+	// 保留给轻度用户，避免所有人一起遇到没有可用账号。
+	dynamic5hReserveShare    = 0.1
+	subscription5hReserveUSD = 2.0
 )
 
 // Subscription5hDefaultRatio 与 Subscription5hFloorUSD 供仓库层计算 RecoverAt 时使用，
@@ -270,26 +275,29 @@ func (s *Dynamic5hPressureService) dynamic5hUSDPerUnit(ctx context.Context, wind
 	return perUnit
 }
 
-// dynamic5hCapacityUnits 返回未来 5 小时号池能提供的窗口数：现在可用的剩余量加上
-// 期间内各账号恢复的额度。
-func dynamic5hCapacityUnits(windows []dynamic5hAccountWindow, now time.Time) float64 {
+// dynamic5hPoolUnitsPerWindow 返回号池每 5 小时可提供的窗口数：每个账号在 5 小时内
+// 提供一个完整窗口；被暂时封锁的账号只计入解除后剩下的时间，整段都被封锁
+// （例如 7 天额度用满）则不计。
+func dynamic5hPoolUnitsPerWindow(windows []dynamic5hAccountWindow, now time.Time) float64 {
 	horizon := dynamic5hWindow.Hours()
 	units := 0.0
 	for _, w := range windows {
-		if !w.blockedUntil.After(now) && w.resetAt.After(now) {
-			units += 1 - math.Max(0, math.Min(1, w.used))
-		}
-		for _, event := range dynamic5hRestoreEventsFor(w, now) {
-			if event.afterHours < horizon {
-				units += event.restored
-			}
-		}
+		blocked := math.Max(0, w.blockedUntil.Sub(now).Hours())
+		units += math.Max(0, math.Min(1, (horizon-blocked)/horizon))
 	}
 	return units
 }
 
+// dynamic5hReserveActive 判断是否进入保留：尖峰中且号池目前可用的剩余量低于每
+// 5 小时可提供量的 10%。
+func dynamic5hReserveActive(state Dynamic5hPressureState, remainingUnits, poolUnits float64) bool {
+	return state == Dynamic5hPressurePeak && poolUnits > 0 && remainingUnits < poolUnits*dynamic5hReserveShare
+}
+
 // dynamic5hLimitRatio 计算个人 5 小时上限占周额度的比例：
-// (未来 5 小时号池额度 + 活跃用户最近 5 小时已用) ÷ 活跃用户周额度合计。
+// 号池每 5 小时可提供的额度 ÷ 活跃用户周额度合计。
+// 用户最近 5 小时已用的部分会在账号窗口恢复时回到号池，已包含在每 5 小时的
+// 可提供量里，不再另外加上，否则会重复计算、让上限放大。
 // 活跃用户是最近 5 小时有用量、且未豁免的订阅用户。没有活跃用户时返回 0，
 // 表示沿用固定比例。读取失败时 ok 为 false，由调用方沿用上一次的比例。
 func (s *Dynamic5hPressureService) dynamic5hLimitRatio(ctx context.Context, capacityUSD float64, now time.Time) (ratio float64, ok bool) {
@@ -304,7 +312,7 @@ func (s *Dynamic5hPressureService) dynamic5hLimitRatio(ctx context.Context, capa
 	if err != nil {
 		policies = nil
 	}
-	weekly, usage := 0.0, 0.0
+	weekly := 0.0
 	for _, userID := range userIDs {
 		if policies[userID].Exempt {
 			continue
@@ -317,12 +325,11 @@ func (s *Dynamic5hPressureService) dynamic5hLimitRatio(ctx context.Context, capa
 			continue
 		}
 		weekly += quota.WeeklyLimitUSD
-		usage += quota.UsageUSD
 	}
 	if weekly <= 0 {
 		return 0, true
 	}
-	ratio = (capacityUSD + usage) / weekly
+	ratio = capacityUSD / weekly
 	if math.IsNaN(ratio) || math.IsInf(ratio, 0) {
 		return 0, true
 	}

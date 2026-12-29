@@ -194,14 +194,21 @@ func TestDynamic5hUSDPerUnitFromMeasuredCost(t *testing.T) {
 	require.InDelta(t, 8.0, svc.dynamic5hUSDPerUnit(ctx, windows, now), 1e-9, "too little consumption keeps the last measurement")
 }
 
-func TestDynamic5hCapacityUnitsCountsRecoveryWithinFiveHours(t *testing.T) {
+func TestDynamic5hPoolUnitsPerWindowCountsUsableTime(t *testing.T) {
 	now := time.Date(2026, 12, 29, 12, 0, 0, 0, time.UTC)
 	windows := []dynamic5hAccountWindow{
-		{used: 0.4, resetAt: now.Add(time.Hour)},                                         // 0.6 剩余 + 0.4 恢复
-		{used: 1, resetAt: now.Add(2 * time.Hour), blockedUntil: now.Add(2 * time.Hour)}, // 解除时得到完整窗口
+		{used: 0.4, resetAt: now.Add(time.Hour)},                                         // 整个 5 小时都可用：1 个窗口
+		{used: 1, resetAt: now.Add(2 * time.Hour), blockedUntil: now.Add(2 * time.Hour)}, // 2 小时后解除：3/5 个窗口
 		{used: 1, resetAt: now.Add(time.Hour), blockedUntil: now.Add(72 * time.Hour)},    // 7 天用满：不计
 	}
-	require.InDelta(t, 2.0, dynamic5hCapacityUnits(windows, now), 1e-9)
+	require.InDelta(t, 1.6, dynamic5hPoolUnitsPerWindow(windows, now), 1e-9)
+}
+
+func TestDynamic5hReserveActiveWhenPoolNearlyEmpty(t *testing.T) {
+	require.False(t, dynamic5hReserveActive(Dynamic5hPressureNormal, 0, 9), "only in peak")
+	require.True(t, dynamic5hReserveActive(Dynamic5hPressurePeak, 0.8, 9), "less than 10% of the pool left")
+	require.False(t, dynamic5hReserveActive(Dynamic5hPressurePeak, 1.0, 9))
+	require.False(t, dynamic5hReserveActive(Dynamic5hPressurePeak, 0, 0), "no pool data")
 }
 
 func TestDynamic5hLimitRatioSharesCapacityByWeeklyLimit(t *testing.T) {
@@ -216,9 +223,11 @@ func TestDynamic5hLimitRatioSharesCapacityByWeeklyLimit(t *testing.T) {
 	svc.policyRepo = &dynamic5hSnapshotRepository{policies: map[int64]Dynamic5hUserPolicy{4: {Exempt: true}}}
 	ratio, ok := svc.dynamic5hLimitRatio(ctx, 30, now)
 	require.True(t, ok)
-	require.InDelta(t, 0.4, ratio, 1e-9, "($30 capacity + $30 already used) / $150 weekly")
-	require.InDelta(t, 20.0, subscription5hLimitUSD(50, ratio), 1e-9)
-	require.InDelta(t, 40.0, subscription5hLimitUSD(100, ratio), 1e-9)
+	// 号池每 5 小时可提供 $30，依周额度分给活跃用户。最近 5 小时已用的部分
+	// 会在窗口恢复时回到号池，不能再加进容量，否则上限会被重复放大。
+	require.InDelta(t, 0.2, ratio, 1e-9, "$30 per window / $150 weekly")
+	require.InDelta(t, 10.0, subscription5hLimitUSD(50, ratio), 1e-9)
+	require.InDelta(t, 20.0, subscription5hLimitUSD(100, ratio), 1e-9)
 	ratio, _ = svc.dynamic5hLimitRatio(ctx, 10_000, now)
 	require.Equal(t, 1.0, ratio, "the ratio never exceeds the weekly limit")
 
@@ -250,6 +259,35 @@ func TestDynamic5hSubscriptionUsesAdaptiveLimitInPeak(t *testing.T) {
 	require.InDelta(t, 3.0, status.LimitUSD, 1e-9)
 	require.True(t, status.CurrentlyLimited, "$4 used against a $3 adaptive limit")
 	require.Error(t, svc.CheckUser(ctx, 7))
+}
+
+func TestDynamic5hReserveKeepsPoolForLightUsers(t *testing.T) {
+	now := time.Date(2026, 12, 29, 12, 0, 0, 0, time.UTC)
+	svc, ctx := newDynamic5hTestService(t, now)
+	svc.quotaRepo = &subscription5hTestRepository{quotas: map[int64]Subscription5hQuota{
+		7: {WeeklyLimitUSD: 150, UsageUSD: 5},  // 仍在个人上限内，但已超过保留门槛
+		8: {WeeklyLimitUSD: 50, UsageUSD: 1.5}, // 轻度用户
+	}}
+	nextReset := now.Add(20 * time.Minute)
+	svc.storeStatus(ctx, Dynamic5hPressureStatus{Enabled: true, DataAvailable: true, State: Dynamic5hPressurePeak, PeakActive: true, EvaluatedAt: now, LimitRatio: 0.2, ReserveActive: true, NextResetAt: &nextReset})
+
+	heavy, err := svc.subscriptionQuotaUserStatus(ctx, 7)
+	require.NoError(t, err)
+	require.InDelta(t, 30.0, heavy.LimitUSD, 1e-9)
+	require.True(t, heavy.CurrentlyLimited)
+	require.True(t, heavy.ReserveLimited)
+	require.True(t, heavy.RecoverAt.Equal(nextReset), "the reserve lifts when the next account recovers")
+	err = svc.CheckUser(ctx, 7)
+	require.ErrorIs(t, err, ErrDynamic5hPressureLimitExceeded, "gateway handling stays the same")
+	require.Contains(t, err.Error(), "保留")
+
+	light, err := svc.subscriptionQuotaUserStatus(ctx, 8)
+	require.NoError(t, err)
+	require.False(t, light.CurrentlyLimited)
+	require.NoError(t, svc.CheckUser(ctx, 8))
+
+	svc.policyRepo = &dynamic5hSnapshotRepository{policies: map[int64]Dynamic5hUserPolicy{7: {Exempt: true}}}
+	require.NoError(t, svc.CheckUser(ctx, 7), "exempt users are never reserved out")
 }
 
 func TestDynamic5hRecordPressureSampleStoresAccountQuota(t *testing.T) {

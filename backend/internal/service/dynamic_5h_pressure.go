@@ -30,6 +30,13 @@ var ErrDynamic5hPressureLimitExceeded = infraerrors.TooManyRequests(
 	"已达到滚动五小时限额，请等待额度恢复后重试。",
 )
 
+// ErrDynamic5hPoolReserved 与 ErrDynamic5hPressureLimitExceeded 使用相同的 reason，
+// 网关照同样方式处理，只是说明不同：号池快见底时暂时保留给轻度用户。
+var ErrDynamic5hPoolReserved = infraerrors.TooManyRequests(
+	"DYNAMIC_5H_PRESSURE_LIMIT_EXCEEDED",
+	"号池额度暂时紧张，目前保留给最近五小时用量较少的用户，请等待额度恢复后重试。",
+)
+
 type Dynamic5hPressureStatus struct {
 	Enabled                    bool                   `json:"enabled"`
 	DataAvailable              bool                   `json:"data_available"`
@@ -59,7 +66,7 @@ type Dynamic5hPressureStatus struct {
 	// 是最近 10 分钟没有可用账号的笔数。
 	Saturated        bool `json:"saturated"`
 	ExhaustionEvents int  `json:"exhaustion_events"`
-	// CapacityUSD 是未来 5 小时号池可提供的额度换算成的计费金额，USDPerCapacityUnit
+	// CapacityUSD 是号池每 5 小时可提供的额度换算成的计费金额，USDPerCapacityUnit
 	// 是每用掉一个账号 5 小时窗口对应的计费金额。
 	CapacityUSD        float64 `json:"capacity_usd"`
 	USDPerCapacityUnit float64 `json:"usd_per_capacity_unit"`
@@ -67,6 +74,9 @@ type Dynamic5hPressureStatus struct {
 	// LimitRatioAt 是比例最后一次成功计算的时间。
 	LimitRatio   float64    `json:"limit_ratio"`
 	LimitRatioAt *time.Time `json:"limit_ratio_at,omitempty"`
+	// ReserveActive 表示号池目前可用的剩余量低于每 5 小时可提供量的 10%，只让最近
+	// 5 小时用量低于保留门槛的用户继续使用。
+	ReserveActive bool `json:"reserve_active"`
 }
 
 type Dynamic5hUserStatus struct {
@@ -85,8 +95,10 @@ type Dynamic5hUserStatus struct {
 	LimitUSD         float64                `json:"limit_usd"`
 	UsageUSD         float64                `json:"usage_usd"`
 	RemainingUSD     float64                `json:"remaining_usd"`
-	LastUsedAt       *time.Time             `json:"-"`
-	Pool             *Dynamic5hPublicPool   `json:"pool,omitempty"`
+	// ReserveLimited 表示用户因号池保留（而非个人上限）暂时无法使用。
+	ReserveLimited bool                 `json:"reserve_limited"`
+	LastUsedAt     *time.Time           `json:"-"`
+	Pool           *Dynamic5hPublicPool `json:"pool,omitempty"`
 }
 
 type Dynamic5hPublicPool struct {
@@ -493,7 +505,8 @@ func (s *Dynamic5hPressureService) Refresh(ctx context.Context) (Dynamic5hPressu
 		state = Dynamic5hPressurePeak
 	}
 	usdPerUnit := s.dynamic5hUSDPerUnit(signalCtx, windows, now)
-	capacityUSD := dynamic5hCapacityUnits(windows, now) * usdPerUnit
+	poolUnits := dynamic5hPoolUnitsPerWindow(windows, now)
+	capacityUSD := poolUnits * usdPerUnit
 	limitRatio, ok := s.dynamic5hLimitRatio(signalCtx, capacityUSD, now)
 	limitRatioAt := &now
 	if !ok {
@@ -515,6 +528,7 @@ func (s *Dynamic5hPressureService) Refresh(ctx context.Context) (Dynamic5hPressu
 		BurnMeasured: measuredRates != nil, Saturated: saturated, ExhaustionEvents: exhaustionEvents,
 		CapacityUSD: capacityUSD, USDPerCapacityUnit: usdPerUnit,
 		LimitRatio: limitRatio, LimitRatioAt: limitRatioAt,
+		ReserveActive: dynamic5hReserveActive(state, remaining, poolUnits),
 	}
 	s.storeStatus(ctx, status)
 	return status, nil

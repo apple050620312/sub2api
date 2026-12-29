@@ -2095,11 +2095,13 @@ export interface Dynamic5hPressureStatus {
   // 号池已塞爆（最近 10 分钟多笔没有可用账号，或至少一半账号暂时无法使用），维持尖峰。
   saturated?: boolean
   exhaustion_events?: number
-  // 未来 5 小时号池可提供的额度（计费金额）与每个账号 5 小时窗口对应的金额。
+  // 号池每 5 小时可提供的额度（计费金额）与每个账号 5 小时窗口对应的金额。
   capacity_usd?: number
   usd_per_capacity_unit?: number
   // 尖峰时个人 5 小时上限占周额度的比例；0 表示固定 15%。
   limit_ratio?: number
+  // 号池剩余不到每 5 小时可提供量的 10%，只让最近 5 小时用量低于 $2 的用户继续使用。
+  reserve_active?: boolean
 }
 
 // 号池可用量因账号窗口重置而回升后的状态。
@@ -2153,6 +2155,8 @@ export interface Dynamic5hUserStatus {
   recover_at?: string
   exempt: boolean
   warning_level: 'normal' | 'warning' | 'borrowed' | 'limited'
+  // 因号池保留（而非个人上限）暂时无法使用。
+  reserve_limited?: boolean
 }
 
 export interface Dynamic5hAdminUserStatus extends Dynamic5hUserStatus {

@@ -56,6 +56,13 @@ func (s *Dynamic5hPressureService) subscriptionQuotaUserStatus(ctx context.Conte
 	result.CurrentlyLimited = result.LimitActive && result.UsageUSD >= result.LimitUSD
 	started := s.now().UTC().Add(-dynamic5hWindow)
 	result.WindowStartedAt, result.RecoverAt = &started, quota.RecoverAt
+	if result.LimitActive && !result.CurrentlyLimited && pressure.ReserveActive && result.UsageUSD >= subscription5hReserveUSD {
+		// 号池快见底：保留给轻度用户，下一个账号恢复后解除。
+		result.CurrentlyLimited, result.ReserveLimited = true, true
+		if pressure.NextResetAt != nil {
+			result.RecoverAt = pressure.NextResetAt
+		}
+	}
 	if result.CurrentlyLimited {
 		result.WarningLevel = "limited"
 	} else if result.UsagePercent >= 100 {
@@ -92,6 +99,10 @@ func (s *Dynamic5hPressureService) checkSubscriptionQuota(ctx context.Context, u
 	}
 	if status.RecoverAt != nil {
 		metadata["recover_at"] = status.RecoverAt.Format(time.RFC3339)
+	}
+	if status.ReserveLimited {
+		metadata["reason"] = "pool_reserved"
+		return ErrDynamic5hPoolReserved.WithMetadata(metadata)
 	}
 	return ErrDynamic5hPressureLimitExceeded.WithMetadata(metadata)
 }

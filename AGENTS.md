@@ -9,7 +9,7 @@
 - 旧的 Discord 重置监测已从产品界面与启动流程移除，历史数据表与旧服务文件只作为数据兼容记录，不要重新接回。用户已于 2026-12-20 要求以 Telegram 频道重新推出自动重置：新版为 `CodexResetWatchService`，读取 `willcodexreset`、`codex_resets`、`aisenteylab`、`codexresetalerts` 四个频道（各 10 分钟一次、彼此错开），至少 2 个频道确认直接用量重置才建立延迟执行、可取消的预约重置（见 `docs/subscription-reset-schedules.md`）；重置卡与预告不触发，判断不使用模型。
 - 号池压力值（`dynamic_5h_pressure.go`）的尖峰状态会启用 5 小时限额。2026-12-21 依用户要求避免额度快恢复前压力虚高：暂时无法使用的账号仍计入容量并在解除时加回、恢复额度依各自时间计入、需求只看目前可用账号；背景每分钟写入 `dynamic_5h_pressure_history`（保留 30 天），服务中心显示可选时间的压力历史图（见 `deploy/SERVICE_CENTER.md`）。
 - 2026-12-29 依用户要求：GPT-6.3 Astra 改回 6.2 的 1/3（启动时 v3 回算，见 `docs/gpt63-astra-recalc.md`）；号池总览的预计恢复列出所有未恢复账号，并新增 5 小时／7 天平均用量历史图（压力历史表的 `pool_5h_used_percent`／`pool_7d_used_percent`）；旧的近 7 天使用额度排行已移除，改为依订阅管理数据的「周额度排行」（`/user/weekly-usage-ranking`）。
-- 2026-12-29 依用户要求改善尖峰机制（见 `deploy/SERVICE_CENTER.md`）：消耗速度改用 `dynamic_5h_account_quota_history`（迁移 257，每分钟记录各账号 5h／7d 用量）的约 30 分钟实测值；号池塞爆（一半账号暂时无法使用；或 10 分钟内至少 2 位用户共 3 笔没有可用账号且有账号被挡）时维持尖峰；尖峰个人 5 小时上限改为依号池未来 5 小时可提供额度按周额度比例分配（保底 $1），取代固定 15%。用户不要每日上限。
+- 2026-12-29 依用户要求改善尖峰机制（见 `deploy/SERVICE_CENTER.md`）：消耗速度改用 `dynamic_5h_account_quota_history`（迁移 257，每分钟记录各账号 5h／7d 用量）的约 30 分钟实测值；号池塞爆（一半账号暂时无法使用；或 10 分钟内至少 2 位用户共 3 笔没有可用账号且有账号被挡）时维持尖峰；尖峰个人 5 小时上限改为依号池未来 5 小时可提供额度按周额度比例分配（保底 $1），取代固定 15%。用户不要每日上限。同日修正：比例改为号池每 5 小时可提供额度 ÷ 活跃用户周额度（旧版把已用与恢复额度相加而重复计算）；号池剩余不到 10% 时只让 5 小时用量低于 $2 的用户继续使用（`reserve_active`）。
 - `OpenAIQuotaRefreshService` 每分钟以 `/wham/usage`（只读、不耗额度）读取所有启用中的 OpenAI OAuth 账号 5h／7d 用量并写回账号，不要改成 `/responses` 探测请求。
 - 管理员自定义 CSS 使用设置键 `panel_custom_css`，由 `/api/v1/settings/custom.css` 提供给所有面板访客；编辑器位于服务管理的「外观」页，支持多文件、各自启用与排序。
 - 内建 CSS 主题放在 `backend/internal/service/assets/panel-design-theme.css`，根据用户提供的深色与浅色设计稿制作，中文使用 Noto Sans SC，首次提供时默认停用；升级旧单档设置时必须保留原样式。

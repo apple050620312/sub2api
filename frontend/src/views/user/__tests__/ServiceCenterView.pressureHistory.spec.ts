@@ -121,3 +121,24 @@ describe('service center pressure history', () => {
     wrapper.unmount()
   })
 })
+
+describe('service center pool reserve', () => {
+  beforeEach(() => {
+    vi.clearAllMocks()
+    getHistory.mockResolvedValue({ start: '2026-12-20T00:00:00Z', end: '2026-12-21T00:00:00Z', bucket_seconds: 300, peak_threshold: 1, normal_threshold: 0.8, points: [] })
+  })
+
+  it('explains when the user is paused by the light-user reserve', async () => {
+    getStatus.mockResolvedValue({
+      ...status, state: 'peak', limit_active: true, currently_limited: true, reserve_limited: true, warning_level: 'limited',
+      usage_usd: 3, limit_usd: 6, seven_day_limit_usd: 50, remaining_usd: 3,
+      pool: { ...status.pool, pressure_status: { ...status.pool.pressure_status, state: 'peak', reserve_active: true } },
+    })
+    const wrapper = mountView()
+    await flushPromises()
+    expect(wrapper.text()).toContain('dynamic5h.reserveLimited')
+    expect(wrapper.text()).not.toContain('dynamic5h.warning.limited')
+    expect(wrapper.text()).toContain('保留给轻度用户')
+    wrapper.unmount()
+  })
+})
