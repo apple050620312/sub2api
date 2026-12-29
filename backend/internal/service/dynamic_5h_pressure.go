@@ -520,16 +520,11 @@ func (s *Dynamic5hPressureService) Refresh(ctx context.Context) (Dynamic5hPressu
 	return status, nil
 }
 
-// calculateDynamic5hPressure 以未来 5 小时的预估需求除以这段时间真正用得到的
+// calculateDynamic5hPressureWithRates 以未来 5 小时的预估需求除以这段时间真正用得到的
 // 容量。容量 = 现在可用的剩余量 + 各账号在预测期间内恢复的额度；账号重置时加回
 // 的额度等于它目前已用掉的部分（被暂时封锁的账号则在解除时加回）。需求只依
-// 目前可用账号的消耗速度估计。
-func calculateDynamic5hPressure(windows []dynamic5hAccountWindow, now time.Time) (pressure, remaining, burnPerHour, projected float64) {
-	return calculateDynamic5hPressureWithRates(windows, now, nil)
-}
-
-// calculateDynamic5hPressureWithRates 与 calculateDynamic5hPressure 相同，但 rates 内有
-// 实测速度的账号以实测值取代“窗口已用量 ÷ 已过时间”的推估。
+// 目前可用账号的消耗速度估计：rates 内有实测速度的账号以实测值取代
+// “窗口已用量 ÷ 已过时间”的推估，rates 为 nil 时全部使用推估。
 func calculateDynamic5hPressureWithRates(windows []dynamic5hAccountWindow, now time.Time, rates map[int64]float64) (pressure, remaining, burnPerHour, projected float64) {
 	horizon := dynamic5hWindow.Hours()
 	events := make([]dynamic5hRestoreEvent, 0, len(windows))

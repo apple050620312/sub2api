@@ -29,11 +29,11 @@ func TestDynamic5hUsefulRecoveryCreditsEachResetByItsOwnTime(t *testing.T) {
 func TestCalculateDynamic5hPressureCountsBlockedAccountRecovery(t *testing.T) {
 	now := time.Date(2026, 12, 21, 0, 0, 0, 0, time.UTC)
 	active := dynamic5hAccountWindow{used: 0.6, resetAt: now.Add(3 * time.Hour)}
-	onlyActive, _, _, _ := calculateDynamic5hPressure([]dynamic5hAccountWindow{active}, now)
+	onlyActive, _, _, _ := calculateDynamic5hPressureWithRates([]dynamic5hAccountWindow{active}, now, nil)
 
 	resetAt := now.Add(20 * time.Minute)
 	blocked := dynamic5hAccountWindow{used: 1, resetAt: resetAt, blockedUntil: resetAt}
-	withBlocked, remaining, _, _ := calculateDynamic5hPressure([]dynamic5hAccountWindow{active, blocked}, now)
+	withBlocked, remaining, _, _ := calculateDynamic5hPressureWithRates([]dynamic5hAccountWindow{active, blocked}, now, nil)
 
 	require.InDelta(t, 0.4, remaining, 1e-9, "a blocked account has no capacity right now")
 	require.Less(t, withBlocked, onlyActive, "the imminent recovery of the blocked account must relieve pressure")
@@ -104,7 +104,7 @@ func TestCalculateDynamic5hPressureNotInflatedJustBeforeRecovery(t *testing.T) {
 		{used: 1, resetAt: reset, blockedUntil: reset},
 		{used: 1, resetAt: reset, blockedUntil: reset},
 	}
-	pressure, remaining, burn, _ := calculateDynamic5hPressure(windows, now)
+	pressure, remaining, burn, _ := calculateDynamic5hPressureWithRates(windows, now, nil)
 	require.InDelta(t, 0.5, remaining, 1e-9)
 	require.InDelta(t, 0.5, burn, 1e-9, "blocked accounts are not consuming anything right now")
 	require.Less(t, pressure, 1.0, "three full windows return in ten minutes; the pool is not under peak pressure")

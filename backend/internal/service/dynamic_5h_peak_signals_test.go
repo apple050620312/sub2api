@@ -79,7 +79,7 @@ func TestDynamic5hMeasuredBurnReplacesEarlyWindowEstimate(t *testing.T) {
 	now := time.Date(2026, 12, 29, 12, 0, 0, 0, time.UTC)
 	// 窗口刚开始 6 分钟就用了 30%：推估值为 3 窗口／小时，实测只有 0.2 窗口／小时。
 	windows := []dynamic5hAccountWindow{{accountID: 1, used: 0.3, resetAt: now.Add(dynamic5hWindow - 6*time.Minute)}}
-	estimated, _, estimatedBurn, _ := calculateDynamic5hPressure(windows, now)
+	estimated, _, estimatedBurn, _ := calculateDynamic5hPressureWithRates(windows, now, nil)
 	measured, _, measuredBurn, _ := calculateDynamic5hPressureWithRates(windows, now, map[int64]float64{1: 0.2})
 	require.InDelta(t, 3.0, estimatedBurn, 1e-9)
 	require.InDelta(t, 0.2, measuredBurn, 1e-9)

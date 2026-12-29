@@ -66,8 +66,8 @@ func storeDynamic5hTestStatus(svc *Dynamic5hPressureService, ctx context.Context
 
 func TestCalculateDynamic5hPressureAccountsWithDifferentResetTimes(t *testing.T) {
 	now := time.Date(2026, 9, 18, 0, 0, 0, 0, time.UTC)
-	soon, _, _, _ := calculateDynamic5hPressure([]dynamic5hAccountWindow{{used: 0.95, resetAt: now.Add(10 * time.Minute)}}, now)
-	far, _, _, _ := calculateDynamic5hPressure([]dynamic5hAccountWindow{{used: 0.95, resetAt: now.Add(4 * time.Hour)}}, now)
+	soon, _, _, _ := calculateDynamic5hPressureWithRates([]dynamic5hAccountWindow{{used: 0.95, resetAt: now.Add(10 * time.Minute)}}, now, nil)
+	far, _, _, _ := calculateDynamic5hPressureWithRates([]dynamic5hAccountWindow{{used: 0.95, resetAt: now.Add(4 * time.Hour)}}, now, nil)
 	require.Less(t, soon, far, "the same remaining quota must be safer when reset is near")
 	require.Less(t, soon, 1.1)
 	require.Greater(t, far, 1.0)
@@ -75,7 +75,7 @@ func TestCalculateDynamic5hPressureAccountsWithDifferentResetTimes(t *testing.T)
 
 func TestCalculateDynamic5hPressureCreditsCapacityAfterNearReset(t *testing.T) {
 	now := time.Date(2026, 9, 18, 0, 0, 0, 0, time.UTC)
-	pressure, remaining, _, _ := calculateDynamic5hPressure([]dynamic5hAccountWindow{{used: 1, resetAt: now.Add(30 * time.Minute)}}, now)
+	pressure, remaining, _, _ := calculateDynamic5hPressureWithRates([]dynamic5hAccountWindow{{used: 1, resetAt: now.Add(30 * time.Minute)}}, now, nil)
 	require.Equal(t, 0.0, remaining, "the account is currently exhausted")
 	require.Less(t, pressure, 1.2, "a full account resetting soon should not keep the pool at extreme pressure")
 }
